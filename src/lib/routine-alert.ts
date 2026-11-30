@@ -26,7 +26,11 @@ const when = () =>
   new Intl.DateTimeFormat('fr-FR', { dateStyle: 'full', timeStyle: 'medium', timeZone: 'Europe/Paris' }).format(new Date());
 
 export async function sendAlert(kind: keyof typeof SUBJECTS, client: Client, detail?: string) {
-  if (!RESEND_API_KEY || !CONTACT_TO) return;
+  if (!RESEND_API_KEY || !CONTACT_TO) {
+    // Visible dans les journaux de Vercel : une alerte qui ne part pas ne doit pas passer inaperçue
+    console.warn(`Routine : alerte « ${SUBJECTS[kind]} » non envoyée, ${!RESEND_API_KEY ? 'RESEND_API_KEY' : 'CONTACT_TO'} manquante.`);
+    return;
+  }
   const lines = [
     FIRST_LINES[kind],
     '',
