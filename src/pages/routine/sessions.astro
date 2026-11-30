@@ -1,49 +1,84 @@
 ---
-/* Sessions ouvertes sur /routine : appareil, adresse IP, dates ; chacune se révoque à part, ou toutes
- * sauf celle-ci. Page privée (middleware, et contrôle ici). */
+/* Sécurité de /routine : les sessions ouvertes (appareil, adresse IP, dates ; chacune se révoque à
+ * part, ou toutes sauf celle-ci) et les clés d'accès (ajout avec Face ID ou équivalent, suppression).
+ * Page privée (middleware, et contrôle ici). */
 export const prerender = false;
 
 import Base from '../../layouts/Base.astro';
-import { activeSessions, currentSession, type Session } from '../../lib/routine-auth';
+import { activeSessions, currentSession, passwordLoginEnabled, type Session } from '../../lib/routine-auth';
+import { listPasskeys, type Passkey } from '../../lib/routine-passkey';
+import { deviceName } from '../../lib/device';
 
 const me = await currentSession(Astro.cookies);
 if (!me) return Astro.redirect('/routine', 303);
 Astro.response.headers.set('Cache-Control', 'private, no-store');
 
 let sessions: Session[] = [];
+let passkeys: Passkey[] = [];
 let error = false;
 try {
-  sessions = await activeSessions();
+  [sessions, passkeys] = await Promise.all([activeSessions(), listPasskeys()]);
 } catch {
   error = true;
 }
+const withPassword = passwordLoginEnabled();
 
 const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Paris' });
-// Un nom lisible pour le navigateur, à partir de son User-Agent
-function device(ua: string | null) {
-  if (!ua) return 'Appareil inconnu';
-  const os = /iPhone|iPad/.test(ua) ? 'iOS' : /Android/.test(ua) ? 'Android' : /Mac OS X/.test(ua) ? 'macOS' : /Windows/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : 'Système inconnu';
-  const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Navigateur';
-  return `${browser} · ${os}`;
-}
 ---
 
 <Base lang="fr" title="Sessions - Routine" description="Sessions ouvertes sur /routine." favicon="/favicon-routine.svg">
   <Fragment slot="head"><meta name="robots" content="noindex, nofollow" /></Fragment>
   <main class="sessions">
     <p><a href="/routine">← Retour au tableau de bord</a></p>
-    <h1>Sessions ouvertes</h1>
+    <h1>Sécurité</h1>
     <p class="hint">
       Chaque connexion ouvre une session de 30 jours au plus, qui expire après 7 jours sans visite.
       Révoquer une session déconnecte aussitôt l'appareil concerné.
     </p>
-    {error && <p class="error" role="alert">Base injoignable : impossible de lister les sessions.</p>}
+    {error && <p class="error" role="alert">Base injoignable : impossible de lister les sessions et les clés.</p>}
+
+    <h2>Clés d'accès</h2>
+    <p class="hint">
+      Une clé d'accès remplace le mot de passe : Face ID, Touch ID ou le code de l'appareil, et rien à taper.
+      Sur iPhone, elle se synchronise par le trousseau iCloud avec vos autres appareils Apple ; sur un autre
+      ordinateur, on peut se connecter en scannant un QR code avec l'iPhone.
+    </p>
+    <ul>
+      {
+        passkeys.map((k) => (
+          <li>
+            <div>
+              <b>{k.name}</b>
+              <p>Ajoutée le {date.format(k.createdAt)} · {k.lastUsedAt ? `utilisée le ${date.format(k.lastUsedAt)}` : 'jamais utilisée'}</p>
+            </div>
+            <form method="post" action="/routine/sessions/passkey-delete">
+              <input type="hidden" name="id" value={k.id} />
+              <button type="submit">Supprimer</button>
+            </form>
+          </li>
+        ))
+      }
+    </ul>
+    {passkeys.length === 0 && <p class="hint">Aucune clé d'accès pour l'instant.</p>}
+    <div data-passkey-add hidden>
+      <button type="button" class="all">Ajouter une clé d'accès sur cet appareil</button>
+      <p class="error" role="alert" hidden></p>
+    </div>
+    <p class="hint">
+      {
+        withPassword
+          ? "Connexion par mot de passe : active. Une fois une clé d'accès ajoutée et testée, supprimez ROUTINE_PASSWORD dans Vercel pour la désactiver (la remettre suffit à la rétablir, en cas de perte de l'appareil)."
+          : "Connexion par mot de passe : désactivée (ROUTINE_PASSWORD absente). Seules les clés d'accès ouvrent une session."
+      }
+    </p>
+
+    <h2>Sessions ouvertes</h2>
     <ul>
       {
         sessions.map((s) => (
           <li class:list={{ current: s.id === me.id }}>
             <div>
-              <b>{device(s.userAgent)}</b>
+              <b>{deviceName(s.userAgent)}</b>
               {s.id === me.id && <span class="badge">Cette session</span>}
               <p>IP {s.ip ?? 'inconnue'} · ouverte le {date.format(s.createdAt)} · dernière visite le {date.format(s.lastSeenAt)}</p>
             </div>
@@ -66,9 +101,57 @@ function device(ua: string | null) {
   </main>
 </Base>
 
+<script>
+  import { browserSupportsWebAuthn, startRegistration } from '@simplewebauthn/browser';
+
+  // Ajout d'une clé d'accès : options du serveur, création par l'appareil (Face ID…), vérification
+  const box = document.querySelector<HTMLElement>('[data-passkey-add]');
+  if (box && browserSupportsWebAuthn()) {
+    box.hidden = false;
+    const button = box.querySelector('button')!;
+    const error = box.querySelector<HTMLElement>('.error')!;
+    const show = (text: string) => {
+      error.textContent = text;
+      error.hidden = false;
+    };
+    const post = (url: string, body?: unknown) =>
+      fetch(url, {
+        method: 'POST',
+        headers: body ? { 'Content-Type': 'application/json' } : {},
+        body: body ? JSON.stringify(body) : undefined,
+      });
+    button.addEventListener('click', async () => {
+      error.hidden = true;
+      button.disabled = true;
+      try {
+        const options = await post('/api/routine/passkey/register-options');
+        if (!options.ok) return show("Impossible de préparer la clé d'accès.");
+        let answer;
+        try {
+          answer = await startRegistration({ optionsJSON: await options.json() });
+        } catch (err) {
+          return show(
+            (err as Error)?.name === 'InvalidStateError'
+              ? "Cet appareil a déjà une clé d'accès pour ce site."
+              : 'Ajout annulé.',
+          );
+        }
+        const res = await post('/api/routine/passkey/register', answer);
+        if (res.ok) return location.reload();
+        show("La clé d'accès n'a pas pu être enregistrée.");
+      } catch {
+        show("La clé d'accès n'a pas pu être enregistrée.");
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
+</script>
+
 <style>
   .sessions { max-width: 760px; margin: 0 auto; padding: 40px 20px; font-family: system-ui, sans-serif; color: #1e2952; }
   .sessions h1 { font-size: 28px; margin: 16px 0 8px; }
+  .sessions h2 { font-size: 20px; margin: 32px 0 8px; }
   .sessions a { color: inherit; }
   .hint { color: #5a6280; margin-bottom: 20px; }
   .error { color: #b42318; font-weight: 600; }
