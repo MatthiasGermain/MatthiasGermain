@@ -3,14 +3,15 @@
  * contrôle en plus). Les pages renvoient vers /routine, les API répondent 401.
  *
  * Publiques : /routine (vue visiteur, ou tableau de bord servi à la même adresse avec une session),
- * /en/routine, /routine/login, /routine/logout, et les API de la station appelées sans session
+ * /en/routine, /routine/login, /routine/logout, /routine/passkey/*, et les API de la station appelées sans session
  * (/api/station/history pour les graphes, /api/station/samples par EMQX avec son jeton).
  *
  * En-têtes de sécurité sur toute la partie /routine (publique comprise) et ses API. */
 import { defineMiddleware } from 'astro:middleware';
 import { isOwner } from './lib/routine-auth';
 
-const PUBLIC = new Set(['/routine', '/routine/login', '/routine/logout']);
+// Connexion par clé d'accès : publique, puisqu'elle sert justement à ouvrir une session
+const PUBLIC = new Set(['/routine', '/routine/login', '/routine/logout', '/routine/passkey/options', '/routine/passkey/verify']);
 // Adresses sans la barre finale
 const clean = (path: string) => (path.length > 1 ? path.replace(/\/+$/, '') : path);
 
@@ -39,7 +40,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
   // Pages prérendues et reste du site : rien à faire
   if (context.isPrerendered || !touchesRoutine(path)) return next();
 
-  if (isPrivate(path) && !isOwner(context.cookies)) {
+  if (isPrivate(path) && !(await isOwner(context.cookies))) {
     const denied = path.startsWith('/api/')
       ? new Response(JSON.stringify({ error: 'session' }), {
           status: 401,

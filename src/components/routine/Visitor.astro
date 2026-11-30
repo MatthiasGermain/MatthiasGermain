@@ -6,12 +6,16 @@ import MaquettePage from '../../layouts/MaquettePage.astro';
 import StationBand from './StationBand.astro';
 import StationHistory from './StationHistory.astro';
 import { langOf, tr } from '../../i18n';
+import { passwordLoginEnabled } from '../../lib/routine-auth';
 
 const lang = langOf(Astro.url);
 const t = tr(lang);
 // Retour d'un mot de passe refusé (login.ts) : le formulaire s'affiche ouvert, avec le message
-const refused = Astro.url.searchParams.get('acces') === 'refuse';
+const access = Astro.url.searchParams.get('acces');
+const refused = access === 'refuse' || access === 'bloque' || access === 'indisponible';
 const REPO = 'https://github.com/MatthiasGermain/routine-station';
+// Sans ROUTINE_PASSWORD, la connexion se fait seulement par clé d'accès : pas de champ mot de passe
+const withPassword = passwordLoginEnabled();
 ---
 
 <MaquettePage
@@ -87,6 +91,13 @@ const REPO = 'https://github.com/MatthiasGermain/routine-station';
 
     <details class="routine-access" id="acces-prive" open={refused}>
       <summary>{t('Accès privé', 'Private access')}</summary>
+      <div class="passkey-login" data-passkey-login data-lang={lang} hidden>
+        <button class="pill pill-solid pill-sm" type="button">{t("Se connecter avec une clé d'accès", 'Sign in with a passkey')}</button>
+        <p class="access-hint">{t('Face ID, Touch ID ou le code de votre appareil.', "Face ID, Touch ID or your device's passcode.")}</p>
+        <p class="access-error" role="alert" hidden></p>
+      </div>
+      {
+        withPassword && (
       <form method="post" action="/routine/login">
         <input type="hidden" name="lang" value={lang} />
         <!-- Identifiant fixe, invisible : les gestionnaires de mots de passe en ont besoin pour enregistrer l'accès -->
@@ -96,13 +107,71 @@ const REPO = 'https://github.com/MatthiasGermain/routine-station';
           <input id="routine-password" name="password" type="password" autocomplete="current-password" required />
           <button class="pill pill-solid pill-sm" type="submit">{t('Entrer', 'Enter')}</button>
         </div>
-        {refused && <p class="access-error" role="alert">{t('Mot de passe incorrect.', 'Wrong password.')}</p>}
+        {access === 'refuse' && <p class="access-error" role="alert">{t('Mot de passe incorrect.', 'Wrong password.')}</p>}
+        {access === 'bloque' && <p class="access-error" role="alert">{t("Trop d'essais : réessayez dans un moment.", 'Too many attempts: try again later.')}</p>}
+        {access === 'indisponible' && <p class="access-error" role="alert">{t('Connexion indisponible pour le moment.', 'Sign-in is unavailable for now.')}</p>}
       </form>
+        )
+      }
     </details>
   </div>
 </MaquettePage>
 
+<script>
+  import { browserSupportsWebAuthn, startAuthentication } from '@simplewebauthn/browser';
+
+  // Connexion par clé d'accès : défi du serveur, Face ID (ou équivalent), puis vérification
+  const box = document.querySelector<HTMLElement>('[data-passkey-login]');
+  if (box && browserSupportsWebAuthn()) {
+    box.hidden = false;
+    const en = box.dataset.lang === 'en';
+    const button = box.querySelector('button')!;
+    const error = box.querySelector<HTMLElement>('.access-error')!;
+    const MESSAGES: Record<string, [string, string]> = {
+      refused: ["Clé d'accès refusée.", 'Passkey refused.'],
+      blocked: ["Trop d'essais : réessayez dans un moment.", 'Too many attempts: try again later.'],
+      unavailable: ['Connexion indisponible pour le moment.', 'Sign-in is unavailable for now.'],
+      cancelled: ['Connexion annulée.', 'Sign-in cancelled.'],
+    };
+    const show = (key: string) => {
+      const [fr, english] = MESSAGES[key] ?? MESSAGES.unavailable;
+      error.textContent = en ? english : fr;
+      error.hidden = false;
+    };
+    const post = (url: string, body?: unknown) =>
+      fetch(url, {
+        method: 'POST',
+        headers: body ? { 'Content-Type': 'application/json' } : {},
+        body: body ? JSON.stringify(body) : undefined,
+      });
+    button.addEventListener('click', async () => {
+      error.hidden = true;
+      button.disabled = true;
+      try {
+        const options = await post('/routine/passkey/options');
+        if (!options.ok) return show('unavailable');
+        let answer;
+        try {
+          answer = await startAuthentication({ optionsJSON: await options.json() });
+        } catch {
+          return show('cancelled');
+        }
+        const res = await post('/routine/passkey/verify', answer);
+        if (res.ok) return location.assign('/routine');
+        show(((await res.json().catch(() => ({}))) as { error?: string }).error ?? 'unavailable');
+      } catch {
+        show('unavailable');
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
+</script>
+
 <style>
+  .passkey-login { display: grid; gap: 6px; margin-top: 14px; justify-items: start; }
+  .passkey-login button { cursor: pointer; }
+  .access-hint { font-size: 13px; color: var(--ink-70); }
   .station-page { display: grid; gap: clamp(48px, 6vw, 80px); }
 
   /* Accès privé : discret, en bas de page */
