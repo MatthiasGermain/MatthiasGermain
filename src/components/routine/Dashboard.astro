@@ -3,6 +3,7 @@
  * affiché seulement avec une session valide (voir lib/routine-auth.ts et pages/routine/index.astro).
  * Contenu repris tel quel de l'ancienne page publique ; ajouts : noindex et déconnexion. */
 import Base from '../../layouts/Base.astro';
+import '../../styles/routine-theme.css';
 import StationBand from './StationBand.astro';
 import { getScheduleWithStatus, getBlockProgress, formatMinutes } from '../../data/schedule';
 import {
@@ -52,7 +53,7 @@ const sortedTodo = prioritizeForDomain(sortTasks(todoTasks, sortKey), domain);
 
   <div class="grainient-bg" id="grainientBg" aria-hidden="true"></div>
 
-  <div class="routine-page">
+  <div class="routine-page routine-theme">
     <button class="theme-toggle-btn" id="themeToggleBtn" title="Changer le theme">&#9790;</button>
     <form class="logout-form" method="post" action="/routine/logout">
       <a class="logout-btn" href="/routine/sessions">Sécurité</a>
@@ -226,7 +227,7 @@ const sortedTodo = prioritizeForDomain(sortTasks(todoTasks, sortKey), domain);
     import { getCurrentSlot, prioritizeForDomain } from '../../data/week-plan';
     import { tagColorStyle } from '../../lib/task-colors';
     import { taskSignature } from '../../lib/task-sort';
-    import { createGrainient } from '../../lib/grainient';
+    import { startRoutineTheme } from '../../lib/routine-theme';
     import type { NotionTask } from '../../lib/notion';
 
     function pad(n: number) {
@@ -396,139 +397,12 @@ const sortedTodo = prioritizeForDomain(sortTasks(todoTasks, sortKey), domain);
     }
     setInterval(refreshTasks, 60000);
 
-    // ===== BACKGROUND: dégradé grainé animé.
-    // Réglages d'origine du composant (reactbits.dev) : seules les couleurs
-    // sont adaptées à la palette du dashboard.
-    const BG_BASE = {
-      timeSpeed: 0.25,
-      colorBalance: 0.0,
-      warpStrength: 1.0,
-      warpFrequency: 5.0,
-      warpSpeed: 2.0,
-      warpAmplitude: 50.0,
-      blendAngle: 0.0,
-      blendSoftness: 0.05,
-      rotationAmount: 500.0,
-      noiseScale: 2.0,
-      // Grain désactivé côté shader : il est rendu en calque CSS fixe
-      // au-dessus du canvas (voir `.grainient-bg::after`). Dans le shader il
-      // était écrêté par le `clamp` dans les zones claires, ce qui le faisait
-      // paraître se déplacer avec le dégradé.
-      grainAmount: 0,
-      grainScale: 2.0,
-      grainAnimated: false,
-      contrast: 1.5,
-      gamma: 1.0,
-      saturation: 1.0,
-      centerX: 0.0,
-      centerY: 0.0,
-      zoom: 0.9,
-    };
-    // Trois teintes distinctes de la palette, sans blanc : le violet éclairci
-    // garde le champ assez clair pour que les cartes blanches ressortent, le
-    // cyan sert de base sourde pour éviter la bouillie mauve.
-    const BG_LIGHT = {
-      color1: '#d3b3e2', // violet éclairci
-      color2: '#8b80f9', // indigo
-      color3: '#628f93', // cyan
-    };
-    // De nuit, on descend d'un cran en luminosité sur les mêmes teintes.
-    const BG_DARK = {
-      color1: '#6f66d6', // indigo assombri
-      color2: '#a67fbd', // violet assombri
-      color3: '#151d3d', // raisin profond
-    };
-
-    const grainient = (() => {
-      const el = document.getElementById('grainientBg');
-      return el ? createGrainient(el, { ...BG_BASE, ...BG_LIGHT }) : null;
-    })();
-
-    function applyBackgroundPalette(theme: 'light' | 'dark') {
-      grainient?.update(theme === 'dark' ? BG_DARK : BG_LIGHT);
-    }
-
-    // ===== THEME (auto by time-of-day / light / dark) =====
-    const THEME_DAY_START = 7;
-    const THEME_NIGHT_START = 20;
-
-    function getAutoTheme(): 'light' | 'dark' {
-      const h = new Date().getHours();
-      return h >= THEME_DAY_START && h < THEME_NIGHT_START ? 'light' : 'dark';
-    }
-    function getThemeMode(): 'auto' | 'light' | 'dark' {
-      return (localStorage.getItem('routine-theme') as 'light' | 'dark' | null) ?? 'auto';
-    }
-    function getEffectiveTheme(mode: 'auto' | 'light' | 'dark') {
-      return mode === 'auto' ? getAutoTheme() : mode;
-    }
-    function updateThemeButton(mode: 'auto' | 'light' | 'dark') {
-      const btn = document.getElementById('themeToggleBtn');
-      if (!btn) return;
-      const icons = { auto: '&#9681;', light: '&#9728;', dark: '&#9790;' };
-      const titles = { auto: "Mode auto (suivant l'heure)", light: 'Mode clair', dark: 'Mode sombre' };
-      btn.innerHTML = icons[mode];
-      btn.title = titles[mode];
-      btn.classList.toggle('theme-auto', mode === 'auto');
-    }
-    function applyTheme(mode: 'auto' | 'light' | 'dark') {
-      const effective = getEffectiveTheme(mode);
-      document.documentElement.setAttribute('data-theme', effective);
-      updateThemeButton(mode);
-      applyBackgroundPalette(effective);
-    }
-
-    document.getElementById('themeToggleBtn')?.addEventListener('click', () => {
-      const current = getThemeMode();
-      const next = { auto: 'light', light: 'dark', dark: 'auto' }[current] as 'auto' | 'light' | 'dark';
-      if (next === 'auto') localStorage.removeItem('routine-theme');
-      else localStorage.setItem('routine-theme', next);
-      applyTheme(next);
-    });
-
-    setInterval(() => {
-      if (getThemeMode() === 'auto') {
-        const desired = getAutoTheme();
-        if (desired !== document.documentElement.getAttribute('data-theme')) applyTheme('auto');
-      }
-    }, 60000);
-
-    applyTheme(getThemeMode());
+    // Fond animé et thème (clair, sombre, automatique) : communs aux pages privées
+    startRoutineTheme();
   </script>
 
   <style>
     .routine-page {
-      --raisin: #1e2952;
-      --indigo: #8b80f9;
-      --violet: #c9a0dc;
-      --sunglow: #fcca46;
-      --cyan: #628f93;
-      --isabelline: #eee7e8;
-      --cream: #f4f0ec;
-      --white: #ffffff;
-      --foreground: #1e1e24;
-      --polaroid-light: #f8f4f0;
-      --polaroid-mid: #ede7e0;
-      /* Sur verre translucide, l'ancien #b5b5b5 tombait à 1,6:1 : illisible.
-         Ce gris mauve tient 3,1:1 tout en restant nettement "passé". */
-      --past-line: #c3bcd0;
-      --past-text: #857f95;
-      --ease-signature: cubic-bezier(0.25, 0.46, 0.45, 0.94);
-
-      /* Verre poli : surfaces translucides posées sur le fond animé. */
-      --glass: rgba(255, 255, 255, 0.55);
-      --glass-border: rgba(255, 255, 255, 0.65);
-      --glass-soft: rgba(255, 255, 255, 0.4);
-      --glass-soft-border: rgba(255, 255, 255, 0.5);
-      --glass-blur: 18px;
-      --glass-ring: rgba(255, 255, 255, 0.85);
-      /* Texte du bloc courant : en sunglow il tombe à 1,2:1 sur verre clair,
-         le pire ratio de la page pour l'info la plus importante. Cet ambre
-         tient 4,5:1. La pastille, elle, reste sunglow (forme pleine). */
-      --current-text: #e6cc38;
-
-      font-family: 'Montserrat', -apple-system, BlinkMacSystemFont, sans-serif;
-      color: var(--foreground);
       height: 100vh;
       padding: 20px;
       box-sizing: border-box;
@@ -541,68 +415,11 @@ const sortedTodo = prioritizeForDomain(sortTasks(todoTasks, sortKey), domain);
       z-index: 1;
     }
 
-    /* Fond animé (dégradé grainé WebGL). Le canvas se glisse dedans ; la
-       couleur unie du thème sert de repli si WebGL2 est indisponible. */
-    .grainient-bg {
-      position: fixed;
-      inset: 0;
-      z-index: 0;
-      /* Valeurs en dur : ce bloc est frère de .routine-page, où sont
-         déclarées les variables de palette — il n'en hérite donc pas. */
-      background: #f4f0ec;
-      pointer-events: none;
-    }
-    :global([data-theme='dark']) .grainient-bg {
-      background: #0f1530;
-    }
-
-    /* Grain : calque fixe posé au-dessus du canvas, et non plus calculé dans
-       le shader. Dans le shader il était ajouté avant `contrast` et `clamp`,
-       donc écrêté (invisible) dans les zones claires du dégradé : le motif
-       était figé, mais son masque se déplaçait avec le dégradé, ce qui donnait
-       l'illusion d'un grain qui rampe. Ici il est composé une seule fois,
-       strictement immobile, et ne coûte rien par frame.
-       `overlay` laisse le gris moyen neutre : seules les déviations du bruit
-       ressortent, ce qui est exactement le comportement d'un grain argentique. */
-    .grainient-bg::after {
-      content: '';
-      position: absolute;
-      inset: 0;
-      pointer-events: none;
-      mix-blend-mode: overlay;
-      opacity: 0.55;
-      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23g)'/%3E%3C/svg%3E");
-      background-repeat: repeat;
-    }
-
     :global(html),
     :global(body) {
       height: 100%;
       overflow: hidden;
       margin: 0;
-    }
-
-    :global([data-theme='dark']) .routine-page {
-      --raisin: #e8e6ec;
-      --cream: #0f1530;
-      --white: #1a2040;
-      --foreground: #e8e6ec;
-      --isabelline: #2d3660;
-      --polaroid-light: #1a2040;
-      --polaroid-mid: #242c55;
-      --cyan: #9ab2b6;
-      --past-line: #3a4370;
-      --past-text: #6a7398;
-      /* Pas de `background` ici : il masquerait le fond animé (.grainient-bg)
-         et les cartes flouteraient une couleur unie au lieu du dégradé. */
-
-      --glass: rgba(22, 28, 58, 0.5);
-      --glass-border: rgba(255, 255, 255, 0.1);
-      --glass-soft: rgba(255, 255, 255, 0.05);
-      --glass-soft-border: rgba(255, 255, 255, 0.08);
-      --glass-ring: rgba(22, 28, 58, 0.85);
-      /* Sur verre foncé, le sunglow d'origine passe très bien. */
-      --current-text: var(--sunglow);
     }
 
     :global(html) {
@@ -669,48 +486,6 @@ const sortedTodo = prioritizeForDomain(sortTasks(todoTasks, sortKey), domain);
       .tasks-card {
         margin-bottom: 20px;
       }
-    }
-
-    h1 {
-      flex-shrink: 0;
-      text-align: center;
-      margin-bottom: 20px;
-      font-size: 1.6em;
-      font-weight: 800;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      color: var(--raisin);
-    }
-    h1 span {
-      background: linear-gradient(to bottom, transparent 60%, var(--sunglow) 60%);
-      padding: 0 4px;
-    }
-    :global([data-theme='dark']) h1 span {
-      background: linear-gradient(to bottom, transparent 60%, rgba(252, 202, 70, 0.35) 60%);
-    }
-
-    .card {
-      background: var(--glass);
-      backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
-      -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
-      border-radius: 16px;
-      padding: 24px;
-      box-shadow: 0 4px 20px rgba(30, 41, 82, 0.08);
-      border: 1px solid var(--glass-border);
-      transition:
-        box-shadow 0.3s var(--ease-signature),
-        background 0.3s var(--ease-signature);
-    }
-    /* Sans backdrop-filter (vieux navigateurs), on retombe sur une surface
-       opaque : le texte doit rester lisible sur le fond animé. */
-    @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-      .card {
-        background: var(--white);
-        border-color: var(--isabelline);
-      }
-    }
-    .card:hover {
-      box-shadow: 0 6px 28px rgba(30, 41, 82, 0.12);
     }
 
     /* Schedule (timeline with thread + dot, matching the Moulin sidebar style) */
@@ -1123,62 +898,9 @@ const sortedTodo = prioritizeForDomain(sortTasks(todoTasks, sortKey), domain);
       display: flex;
       gap: 8px;
     }
-    .logout-btn {
-      height: 40px;
-      padding: 0 16px;
-      border-radius: 20px;
-      border: 1px solid var(--glass-border);
-      background: var(--glass);
-      backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
-      -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
-      color: var(--raisin);
-      font-family: inherit;
-      font-size: 13px;
-      font-weight: 600;
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      text-decoration: none;
-      box-shadow: 0 4px 16px rgba(30, 41, 82, 0.1);
-      transition: all 0.2s var(--ease-signature);
-    }
-    .logout-btn:hover { transform: translateY(-1px); box-shadow: 0 6px 20px rgba(30, 41, 82, 0.16); }
     /* Écran étroit : le bouton fixe recouvrirait le titre ; il passe dans le flux, au-dessus */
     @media (max-width: 700px) {
       .logout-form { position: static; display: flex; justify-content: center; margin-bottom: 12px; }
-    }
-
-    .theme-toggle-btn {
-      position: fixed;
-      right: 20px;
-      top: 20px;
-      width: 40px;
-      height: 40px;
-      border-radius: 50%;
-      border: 1px solid var(--glass-border);
-      background: var(--glass);
-      backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
-      -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
-      color: var(--raisin);
-      font-size: 18px;
-      cursor: pointer;
-      box-shadow: 0 4px 16px rgba(30, 41, 82, 0.1);
-      z-index: 45;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      transition: all 0.2s var(--ease-signature);
-    }
-    .theme-toggle-btn:hover {
-      background: var(--sunglow);
-      border-color: var(--sunglow);
-    }
-    :global([data-theme='dark']) .theme-toggle-btn:hover {
-      background: #1e2952;
-      color: var(--sunglow);
-    }
-    .theme-toggle-btn.theme-auto {
-      border-style: dashed;
     }
 
     @media (max-width: 480px) {

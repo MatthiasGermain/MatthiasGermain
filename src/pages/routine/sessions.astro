@@ -1,10 +1,12 @@
 ---
-/* Sécurité de /routine : les sessions ouvertes (appareil, adresse IP, dates ; chacune se révoque à
- * part, ou toutes sauf celle-ci) et les clés d'accès (ajout avec Face ID ou équivalent, suppression).
- * Page privée (middleware, et contrôle ici). */
+/* Page Sécurité de /routine, dans la charte du tableau de bord (styles/routine-theme.css,
+ * lib/routine-theme.ts) : les clés d'accès (ajout avec Face ID ou équivalent, suppression) et les
+ * sessions ouvertes (appareil, adresse IP, dates ; chacune se révoque à part, ou toutes sauf
+ * celle-ci). Page privée (middleware, et contrôle ici). */
 export const prerender = false;
 
 import Base from '../../layouts/Base.astro';
+import '../../styles/routine-theme.css';
 import { activeSessions, currentSession, passwordLoginEnabled, type Session } from '../../lib/routine-auth';
 import { listPasskeys, type Passkey } from '../../lib/routine-passkey';
 import { deviceName } from '../../lib/device';
@@ -26,90 +28,128 @@ const withPassword = passwordLoginEnabled();
 const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Paris' });
 ---
 
-<Base lang="fr" title="Sessions - Routine" description="Sessions ouvertes sur /routine." favicon="/favicon-routine.svg">
-  <Fragment slot="head"><meta name="robots" content="noindex, nofollow" /></Fragment>
-  <main class="sessions">
-    <p><a href="/routine">← Retour au tableau de bord</a></p>
-    <h1>Sécurité</h1>
-    <p class="hint">
-      Chaque connexion ouvre une session de 30 jours au plus, qui expire après 7 jours sans visite.
-      Révoquer une session déconnecte aussitôt l'appareil concerné.
-    </p>
-    {error && <p class="error" role="alert">Base injoignable : impossible de lister les sessions et les clés.</p>}
+<Base lang="fr" title="Sécurité - Routine" description="Clés d'accès et sessions de /routine." favicon="/favicon-routine.svg">
+  <Fragment slot="head">
+    <meta name="robots" content="noindex, nofollow" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+  </Fragment>
 
-    <h2>Clés d'accès</h2>
-    <p class="hint">
-      Une clé d'accès remplace le mot de passe : Face ID, Touch ID ou le code de l'appareil, et rien à taper.
-      Sur iPhone, elle se synchronise par le trousseau iCloud avec vos autres appareils Apple ; sur un autre
-      ordinateur, on peut se connecter en scannant un QR code avec l'iPhone.
-    </p>
-    <ul>
-      {
-        passkeys.map((k) => (
-          <li>
-            <div>
-              <b>{k.name}</b>
-              <p>Ajoutée le {date.format(k.createdAt)} · {k.lastUsedAt ? `utilisée le ${date.format(k.lastUsedAt)}` : 'jamais utilisée'}</p>
-            </div>
-            <form method="post" action="/routine/sessions/passkey-delete">
-              <input type="hidden" name="id" value={k.id} />
-              <button type="submit">Supprimer</button>
-            </form>
-          </li>
-        ))
-      }
-    </ul>
-    {passkeys.length === 0 && <p class="hint">Aucune clé d'accès pour l'instant.</p>}
-    <div data-passkey-add hidden>
-      <button type="button" class="all">Ajouter une clé d'accès sur cet appareil</button>
-      <p class="error" role="alert" hidden></p>
+  <div class="grainient-bg" id="grainientBg" aria-hidden="true"></div>
+
+  <div class="security-page routine-theme">
+    <button class="theme-toggle-btn" id="themeToggleBtn" title="Changer le thème">&#9790;</button>
+    <div class="top-actions">
+      <a class="logout-btn" href="/routine">← Tableau de bord</a>
+      <form method="post" action="/routine/logout">
+        <button class="logout-btn" type="submit">Se déconnecter</button>
+      </form>
     </div>
-    <p class="hint">
-      {
-        withPassword
-          ? "Connexion par mot de passe : active. Une fois une clé d'accès ajoutée et testée, supprimez ROUTINE_PASSWORD dans Vercel pour la désactiver (la remettre suffit à la rétablir, en cas de perte de l'appareil)."
-          : "Connexion par mot de passe : désactivée (ROUTINE_PASSWORD absente). Seules les clés d'accès ouvrent une session."
-      }
-    </p>
 
-    <h2>Sessions ouvertes</h2>
-    <ul>
-      {
-        sessions.map((s) => (
-          <li class:list={{ current: s.id === me.id }}>
-            <div>
-              <b>{deviceName(s.userAgent)}</b>
-              {s.id === me.id && <span class="badge">Cette session</span>}
-              <p>IP {s.ip ?? 'inconnue'} · ouverte le {date.format(s.createdAt)} · dernière visite le {date.format(s.lastSeenAt)}</p>
-            </div>
-            <form method="post" action="/routine/sessions/revoke">
-              <input type="hidden" name="id" value={s.id} />
-              <button type="submit">{s.id === me.id ? 'Se déconnecter' : 'Révoquer'}</button>
+    <h1>Accès et <span>sécurité</span></h1>
+
+    {error && <p class="security-error" role="alert">Base injoignable : impossible de lister les clés et les sessions.</p>}
+
+    <div class="security-grid">
+      <section class="card">
+        <header class="section-header">
+          <h2 class="section-title">Clés d'accès</h2>
+          <span class="section-count">{passkeys.length}</span>
+        </header>
+        <p class="section-hint">
+          Face ID, Touch ID ou le code de l'appareil, et rien à taper. Sur iPhone, la clé se synchronise par le
+          trousseau iCloud ; sur un autre ordinateur, on se connecte en scannant un QR code avec l'iPhone.
+        </p>
+
+        <ul class="rows">
+          {
+            passkeys.map((k) => (
+              <li class="row">
+                <div class="row-text">
+                  <b>{k.name}</b>
+                  <p>Ajoutée le {date.format(k.createdAt)} · {k.lastUsedAt ? `utilisée le ${date.format(k.lastUsedAt)}` : 'jamais utilisée'}</p>
+                </div>
+                <form method="post" action="/routine/sessions/passkey-delete">
+                  <input type="hidden" name="id" value={k.id} />
+                  <button class="row-btn" type="submit">Supprimer</button>
+                </form>
+              </li>
+            ))
+          }
+        </ul>
+        {passkeys.length === 0 && <p class="empty">Aucune clé d'accès pour l'instant.</p>}
+
+        <div class="passkey-add" data-passkey-add hidden>
+          <button class="logout-btn accent" type="button">+ Ajouter une clé sur cet appareil</button>
+          <p class="security-error" role="alert" hidden></p>
+        </div>
+
+        <p class:list={['password-state', { off: !withPassword }]}>
+          <span class="dot" aria-hidden="true"></span>
+          <span>{
+            withPassword
+              ? "Mot de passe actif. Une fois une clé ajoutée et testée, supprimez ROUTINE_PASSWORD dans Vercel pour le désactiver (la remettre le rétablit, en cas de perte de l'appareil)."
+              : "Mot de passe désactivé : seules les clés d'accès ouvrent une session."
+          }</span>
+        </p>
+      </section>
+
+      <section class="card">
+        <header class="section-header">
+          <h2 class="section-title">Sessions ouvertes</h2>
+          <span class="section-count">{sessions.length}</span>
+        </header>
+        <p class="section-hint">
+          30 jours au plus, et 7 jours sans visite. Révoquer une session déconnecte aussitôt l'appareil concerné.
+        </p>
+
+        <ul class="rows">
+          {
+            sessions.map((s) => (
+              <li class:list={['row', { current: s.id === me.id }]}>
+                <div class="row-text">
+                  <b>
+                    {deviceName(s.userAgent)}
+                    {s.id === me.id && <span class="badge">Cette session</span>}
+                  </b>
+                  <p>IP {s.ip ?? 'inconnue'} · ouverte le {date.format(s.createdAt)}</p>
+                  <p>Dernière visite le {date.format(s.lastSeenAt)}</p>
+                </div>
+                <form method="post" action="/routine/sessions/revoke">
+                  <input type="hidden" name="id" value={s.id} />
+                  <button class="row-btn" type="submit">{s.id === me.id ? 'Se déconnecter' : 'Révoquer'}</button>
+                </form>
+              </li>
+            ))
+          }
+        </ul>
+        {
+          sessions.length > 1 && (
+            <form class="revoke-all" method="post" action="/routine/sessions/revoke">
+              <input type="hidden" name="all" value="others" />
+              <button class="logout-btn" type="submit">Révoquer toutes les autres sessions</button>
             </form>
-          </li>
-        ))
-      }
-    </ul>
-    {
-      sessions.length > 1 && (
-        <form method="post" action="/routine/sessions/revoke">
-          <input type="hidden" name="all" value="others" />
-          <button type="submit" class="all">Révoquer toutes les autres sessions</button>
-        </form>
-      )
-    }
-  </main>
+          )
+        }
+      </section>
+    </div>
+  </div>
 </Base>
 
 <script>
   import { browserSupportsWebAuthn, startRegistration } from '@simplewebauthn/browser';
+  import { startRoutineTheme } from '../../lib/routine-theme';
+
+  startRoutineTheme();
 
   // Ajout d'une clé d'accès : options du serveur, création par l'appareil (Face ID…), vérification
   const box = document.querySelector<HTMLElement>('[data-passkey-add]');
   if (box && browserSupportsWebAuthn()) {
     box.hidden = false;
     const button = box.querySelector('button')!;
-    const error = box.querySelector<HTMLElement>('.error')!;
+    const error = box.querySelector<HTMLElement>('.security-error')!;
     const show = (text: string) => {
       error.textContent = text;
       error.hidden = false;
@@ -149,18 +189,240 @@ const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 
 </script>
 
 <style>
-  .sessions { max-width: 760px; margin: 0 auto; padding: 40px 20px; font-family: system-ui, sans-serif; color: #1e2952; }
-  .sessions h1 { font-size: 28px; margin: 16px 0 8px; }
-  .sessions h2 { font-size: 20px; margin: 32px 0 8px; }
-  .sessions a { color: inherit; }
-  .hint { color: #5a6280; margin-bottom: 20px; }
-  .error { color: #b42318; font-weight: 600; }
-  .sessions ul { list-style: none; padding: 0; display: grid; gap: 10px; }
-  .sessions li { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 14px 16px; border: 1px solid #d5d8e2; border-radius: 10px; background: #fff; }
-  .sessions li.current { border-color: #1e2952; }
-  .sessions li p { margin: 4px 0 0; font-size: 13px; color: #5a6280; }
-  .badge { margin-left: 8px; padding: 1px 8px; border-radius: 99px; background: #fcca46; font-size: 11px; font-weight: 700; }
-  .sessions button { padding: 8px 14px; border: 1px solid #1e2952; border-radius: 99px; background: #fff; color: #1e2952; font-weight: 600; cursor: pointer; }
-  .sessions button.all { margin-top: 16px; background: #1e2952; color: #fff; }
-  @media (max-width: 560px) { .sessions li { flex-direction: column; align-items: flex-start; } }
+  :global(html) {
+    background: #f4f0ec;
+  }
+  :global(body) {
+    margin: 0;
+    background: transparent;
+  }
+
+  .security-page {
+    position: relative;
+    z-index: 1;
+    min-height: 100vh;
+    box-sizing: border-box;
+    padding: 20px;
+    background: transparent;
+  }
+
+  .top-actions {
+    position: fixed;
+    right: 70px;
+    top: 20px;
+    z-index: 45;
+    display: flex;
+    gap: 8px;
+  }
+  .top-actions form {
+    margin: 0;
+  }
+
+  h1 {
+    text-align: center;
+    margin: 10px 0 28px;
+  }
+
+  .security-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+    max-width: 1100px;
+    margin: 0 auto;
+    align-items: start;
+  }
+
+  .section-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    padding-bottom: 12px;
+    margin-bottom: 12px;
+    border-bottom: 1px solid var(--glass-soft-border);
+  }
+  .section-title {
+    margin: 0;
+    font-size: 0.9em;
+    font-weight: 700;
+    color: var(--raisin);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  .section-count {
+    font-size: 0.82em;
+    color: var(--cyan);
+    font-weight: 600;
+  }
+  .section-hint {
+    margin: 0 0 16px;
+    font-size: 0.85em;
+    line-height: 1.55;
+    color: var(--foreground);
+    opacity: 0.68;
+  }
+
+  .rows {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 8px;
+  }
+  .row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    background: var(--glass-soft);
+    border: 1px solid var(--glass-soft-border);
+    border-left: 3px solid var(--glass-soft-border);
+    border-radius: 10px;
+    padding: 10px 14px;
+  }
+  .row.current {
+    border-left-color: var(--sunglow);
+  }
+  .row-text {
+    min-width: 0;
+  }
+  .row-text b {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 0.92em;
+    font-weight: 600;
+    color: var(--foreground);
+  }
+  .row-text p {
+    margin: 3px 0 0;
+    font-size: 0.76em;
+    color: var(--foreground);
+    opacity: 0.62;
+  }
+  .row form {
+    margin: 0;
+    flex-shrink: 0;
+  }
+  .badge {
+    font-size: 0.72em;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: #1e2952;
+    background: var(--sunglow);
+    border-radius: 9999px;
+    padding: 2px 9px;
+  }
+  .row-btn {
+    padding: 4px 11px;
+    border: 2px solid var(--raisin);
+    border-radius: 9999px;
+    background: transparent;
+    color: var(--raisin);
+    font-family: inherit;
+    font-size: 0.72em;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    cursor: pointer;
+    transition: all 0.2s var(--ease-signature);
+  }
+  .row-btn:hover {
+    background: var(--raisin);
+    color: var(--cream);
+  }
+
+  .empty {
+    text-align: center;
+    color: var(--cyan);
+    font-size: 0.88em;
+    opacity: 0.7;
+    padding: 12px 0;
+    margin: 0;
+  }
+
+  .passkey-add {
+    margin-top: 16px;
+    display: grid;
+    gap: 8px;
+    justify-items: start;
+  }
+  .accent {
+    background: var(--sunglow);
+    border-color: var(--sunglow);
+    color: #1e2952;
+  }
+  .accent:disabled {
+    opacity: 0.6;
+    cursor: progress;
+  }
+  .revoke-all {
+    margin: 16px 0 0;
+  }
+
+  .password-state {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    margin: 18px 0 0;
+    padding-top: 14px;
+    border-top: 1px solid var(--glass-soft-border);
+    font-size: 0.78em;
+    line-height: 1.5;
+    color: var(--foreground);
+  }
+  .password-state span:last-child {
+    opacity: 0.68;
+  }
+  .password-state .dot {
+    flex-shrink: 0;
+    width: 8px;
+    height: 8px;
+    margin-top: 4px;
+    border-radius: 50%;
+    background: var(--sunglow);
+  }
+  .password-state.off .dot {
+    background: var(--cyan);
+  }
+
+  .security-error {
+    margin: 0 auto 16px;
+    max-width: 1100px;
+    color: #d64545;
+    font-size: 0.85em;
+    font-weight: 600;
+  }
+  .passkey-add .security-error {
+    margin: 0;
+  }
+
+  @media (max-width: 860px) {
+    .security-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+  @media (max-width: 700px) {
+    /* Écran étroit : les boutons passent dans le flux, sur une ligne, à gauche du bouton de thème */
+    .top-actions {
+      position: static;
+      justify-content: flex-start;
+      margin: 0 52px 16px 0;
+    }
+    .top-actions .logout-btn {
+      height: 36px;
+      padding: 0 12px;
+      font-size: 12px;
+    }
+  }
+  @media (max-width: 480px) {
+    .security-page {
+      padding: 12px;
+    }
+    .row {
+      flex-direction: column;
+      align-items: flex-start;
+    }
+  }
 </style>
