@@ -46,6 +46,9 @@ Les variables côté serveur sont toutes déclarées dans `astro.config.mjs` (`e
 - **Sans session** : vue visiteur « Station connectée » (aussi sous `/en/routine`, en anglais), sans planning ni tâches. Le lien « Accès privé » ouvre le formulaire de mot de passe.
 - **Avec session** : le tableau de bord (planning, tâches Notion), en `noindex`, avec un bouton de déconnexion.
 - `/api/routine-tasks.json` répond `401` sans session.
+- **Refus par défaut** (`src/middleware.ts`) : toute adresse sous `/routine/` (sauf `login` et `logout`), toute API sous `/api/routine` et `/api/station/command` exigent une session ; sans elle, les pages renvoient vers `/routine` et les API répondent `401`. Une nouvelle page privée se place donc sous `/routine/…` et une nouvelle API sous `/api/routine…` : elles sont protégées sans rien ajouter (chaque route garde quand même son propre contrôle).
+- En-têtes de sécurité sur toute la partie `/routine` et ses API : pas d'affichage dans un cadre d'un autre site, pas de Referer, formulaires envoyés seulement au site.
+- Cookie de session `__Host-routine_session` en production (`HttpOnly`, `Secure`, `SameSite=Strict`) : arrivé depuis un lien d'un autre site, on voit la vue visiteur ; recharger la page suffit.
 - Les réponses de `/routine` portent `Cache-Control: private, no-store` : Vercel ne doit jamais servir la vue propriétaire à un visiteur.
 
 Deux variables d'environnement, dans `.env` en local et dans Vercel :
