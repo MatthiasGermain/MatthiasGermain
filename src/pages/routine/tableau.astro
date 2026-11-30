@@ -8,7 +8,7 @@ export const prerender = false;
 import Dashboard from '../../components/routine/Dashboard.astro';
 import { isOwner } from '../../lib/routine-auth';
 
-if (!isOwner(Astro.cookies)) return Astro.redirect('/routine', 303);
+if (!(await isOwner(Astro.cookies))) return Astro.redirect('/routine', 303);
 Astro.response.headers.set('Cache-Control', 'private, no-store');
 ---
 

@@ -1,0 +1,83 @@
+---
+/* Sessions ouvertes sur /routine : appareil, adresse IP, dates ; chacune se révoque à part, ou toutes
+ * sauf celle-ci. Page privée (middleware, et contrôle ici). */
+export const prerender = false;
+
+import Base from '../../layouts/Base.astro';
+import { activeSessions, currentSession, type Session } from '../../lib/routine-auth';
+
+const me = await currentSession(Astro.cookies);
+if (!me) return Astro.redirect('/routine', 303);
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+
+let sessions: Session[] = [];
+let error = false;
+try {
+  sessions = await activeSessions();
+} catch {
+  error = true;
+}
+
+const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Paris' });
+// Un nom lisible pour le navigateur, à partir de son User-Agent
+function device(ua: string | null) {
+  if (!ua) return 'Appareil inconnu';
+  const os = /iPhone|iPad/.test(ua) ? 'iOS' : /Android/.test(ua) ? 'Android' : /Mac OS X/.test(ua) ? 'macOS' : /Windows/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : 'Système inconnu';
+  const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Navigateur';
+  return `${browser} · ${os}`;
+}
+---
+
+<Base lang="fr" title="Sessions - Routine" description="Sessions ouvertes sur /routine." favicon="/favicon-routine.svg">
+  <Fragment slot="head"><meta name="robots" content="noindex, nofollow" /></Fragment>
+  <main class="sessions">
+    <p><a href="/routine">← Retour au tableau de bord</a></p>
+    <h1>Sessions ouvertes</h1>
+    <p class="hint">
+      Chaque connexion ouvre une session de 30 jours au plus, qui expire après 7 jours sans visite.
+      Révoquer une session déconnecte aussitôt l'appareil concerné.
+    </p>
+    {error && <p class="error" role="alert">Base injoignable : impossible de lister les sessions.</p>}
+    <ul>
+      {
+        sessions.map((s) => (
+          <li class:list={{ current: s.id === me.id }}>
+            <div>
+              <b>{device(s.userAgent)}</b>
+              {s.id === me.id && <span class="badge">Cette session</span>}
+              <p>IP {s.ip ?? 'inconnue'} · ouverte le {date.format(s.createdAt)} · dernière visite le {date.format(s.lastSeenAt)}</p>
+            </div>
+            <form method="post" action="/routine/sessions/revoke">
+              <input type="hidden" name="id" value={s.id} />
+              <button type="submit">{s.id === me.id ? 'Se déconnecter' : 'Révoquer'}</button>
+            </form>
+          </li>
+        ))
+      }
+    </ul>
+    {
+      sessions.length > 1 && (
+        <form method="post" action="/routine/sessions/revoke">
+          <input type="hidden" name="all" value="others" />
+          <button type="submit" class="all">Révoquer toutes les autres sessions</button>
+        </form>
+      )
+    }
+  </main>
+</Base>
+
+<style>
+  .sessions { max-width: 760px; margin: 0 auto; padding: 40px 20px; font-family: system-ui, sans-serif; color: #1e2952; }
+  .sessions h1 { font-size: 28px; margin: 16px 0 8px; }
+  .sessions a { color: inherit; }
+  .hint { color: #5a6280; margin-bottom: 20px; }
+  .error { color: #b42318; font-weight: 600; }
+  .sessions ul { list-style: none; padding: 0; display: grid; gap: 10px; }
+  .sessions li { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 14px 16px; border: 1px solid #d5d8e2; border-radius: 10px; background: #fff; }
+  .sessions li.current { border-color: #1e2952; }
+  .sessions li p { margin: 4px 0 0; font-size: 13px; color: #5a6280; }
+  .badge { margin-left: 8px; padding: 1px 8px; border-radius: 99px; background: #fcca46; font-size: 11px; font-weight: 700; }
+  .sessions button { padding: 8px 14px; border: 1px solid #1e2952; border-radius: 99px; background: #fff; color: #1e2952; font-weight: 600; cursor: pointer; }
+  .sessions button.all { margin-top: 16px; background: #1e2952; color: #fff; }
+  @media (max-width: 560px) { .sessions li { flex-direction: column; align-items: flex-start; } }
+</style>

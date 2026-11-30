@@ -55,6 +55,7 @@ const sortedTodo = prioritizeForDomain(sortTasks(todoTasks, sortKey), domain);
   <div class="routine-page">
     <button class="theme-toggle-btn" id="themeToggleBtn" title="Changer le theme">&#9790;</button>
     <form class="logout-form" method="post" action="/routine/logout">
+      <a class="logout-btn" href="/routine/sessions">Sessions</a>
       <button class="logout-btn" type="submit">Se déconnecter</button>
     </form>
 
@@ -1119,6 +1120,8 @@ const sortedTodo = prioritizeForDomain(sortTasks(todoTasks, sortKey), domain);
       right: 70px;
       top: 20px;
       z-index: 45;
+      display: flex;
+      gap: 8px;
     }
     .logout-btn {
       height: 40px;
@@ -1133,6 +1136,9 @@ const sortedTodo = prioritizeForDomain(sortTasks(todoTasks, sortKey), domain);
       font-size: 13px;
       font-weight: 600;
       cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      text-decoration: none;
       box-shadow: 0 4px 16px rgba(30, 41, 82, 0.1);
       transition: all 0.2s var(--ease-signature);
     }

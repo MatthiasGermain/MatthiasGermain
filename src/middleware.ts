@@ -39,7 +39,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
   // Pages prérendues et reste du site : rien à faire
   if (context.isPrerendered || !touchesRoutine(path)) return next();
 
-  if (isPrivate(path) && !isOwner(context.cookies)) {
+  if (isPrivate(path) && !(await isOwner(context.cookies))) {
     const denied = path.startsWith('/api/')
       ? new Response(JSON.stringify({ error: 'session' }), {
           status: 401,

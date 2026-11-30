@@ -42,7 +42,7 @@ const within = <T>(promise: Promise<T>, ms: number) =>
   Promise.race([promise, new Promise<never>((_, reject) => setTimeout(() => reject(new Timeout()), ms))]);
 
 export const POST: APIRoute = async ({ request, cookies, url }) => {
-  if (!isOwner(cookies)) return json({ error: 'session' }, 401);
+  if (!(await isOwner(cookies))) return json({ error: 'session' }, 401);
 
   // Le contrôle d'origine d'Astro ne couvre que les formulaires : une requête JSON doit venir du site
   const allowed = new Set([url.origin, new URL(import.meta.env.SITE).origin]);
