@@ -18,5 +18,22 @@ create table if not exists public.routine_login_attempts (
   ok boolean not null
 );
 create index if not exists routine_login_attempts_at on public.routine_login_attempts (at);
+create table if not exists public.routine_passkeys (
+  id text primary key,
+  public_key bytea not null,
+  counter bigint not null default 0,
+  transports text[],
+  name text,
+  created_at timestamptz not null default now(),
+  last_used_at timestamptz
+);
+create table if not exists public.routine_challenges (
+  id uuid primary key default gen_random_uuid(),
+  challenge text not null,
+  kind text not null,
+  created_at timestamptz not null default now()
+);
 alter table public.routine_sessions enable row level security;
 alter table public.routine_login_attempts enable row level security;
+alter table public.routine_passkeys enable row level security;
+alter table public.routine_challenges enable row level security;

@@ -40,6 +40,9 @@ export default defineConfig({
     schema: {
       // Accès privé à /routine (lib/routine-auth.ts)
       ROUTINE_PASSWORD: secret(),
+      // Clés d'accès : seulement pour les tests (par défaut, le domaine du site)
+      PASSKEY_RP_ID: secret(),
+      PASSKEY_ORIGIN: secret(),
       // Tâches Notion (lib/notion.ts)
       NOTION_TOKEN: secret(),
       NOTION_TASKS_DB_ID: secret(),

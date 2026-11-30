@@ -49,11 +49,19 @@ Les variables côté serveur sont toutes déclarées dans `astro.config.mjs` (`e
 - En-têtes de sécurité sur toute la partie `/routine` et ses API : pas d'affichage dans un cadre d'un autre site, pas de Referer, formulaires envoyés seulement au site.
 - Les réponses de `/routine` portent `Cache-Control: private, no-store` : Vercel ne doit jamais servir la vue propriétaire à un visiteur.
 
+### Clés d'accès (`src/lib/routine-passkey.ts`)
+
+- **Connexion sans mot de passe** : Face ID, Touch ID, Windows Hello ou le code de l'appareil (WebAuthn, bibliothèque SimpleWebAuthn). Clés « découvrables », vérification de l'utilisateur exigée ; même limite d'essais, mêmes alertes et même session que le mot de passe.
+- **Ajout** depuis la page « Sécurité » (`/routine/sessions`), avec une session ouverte ; suppression au même endroit. Une alerte par email part à chaque ajout et suppression. Table `routine_passkeys` (clé publique seulement) ; défis à usage unique, valables 5 minutes (table `routine_challenges`).
+- **Sur un autre ordinateur** : le bouton « Se connecter avec une clé d'accès » propose de scanner un QR code avec l'iPhone (Bluetooth activé sur l'ordinateur), puis Face ID ; ensuite, on peut ajouter une clé propre à cet ordinateur (Windows Hello, Touch ID) depuis la page « Sécurité ».
+- **Désactiver le mot de passe** : supprimer `ROUTINE_PASSWORD` dans Vercel ; le champ disparaît et seules les clés ouvrent une session. En cas de perte de l'appareil, remettre la variable rétablit la connexion par mot de passe.
+- Domaine des clés : celui de `site` (astro.config.mjs), `localhost` en dev. Une clé créée sur le site en ligne ne marche pas sur les adresses de prévisualisation de Vercel. `PASSKEY_RP_ID` et `PASSKEY_ORIGIN` ne servent qu'aux tests.
+
 ### Sessions (`src/lib/routine-auth.ts`)
 
 - **Enregistrées dans la base** (la même que l'historique de la station, `STATION_DB_POSTGRES_URL`) : un jeton aléatoire de 256 bits dans le cookie, seule son empreinte SHA-256 en base, avec l'adresse IP, le navigateur et les dates. Tables `routine_sessions` et `routine_login_attempts`, créées par le serveur au premier usage (référence : `docs/sql/routine-auth.sql`), RLS activée sans règle.
 - **Durée** : 30 jours au plus, et expiration après 7 jours sans visite.
-- **Révocation** : la page `/routine/sessions` liste les sessions ouvertes (appareil, IP, dates) ; chacune se révoque à part, ou toutes sauf la sienne. La déconnexion révoque aussi la session côté serveur : un cookie copié ne sert plus.
+- **Révocation** : la page « Sécurité » (`/routine/sessions`) liste les sessions ouvertes (appareil, IP, dates) ; chacune se révoque à part, ou toutes sauf la sienne. La déconnexion révoque aussi la session côté serveur : un cookie copié ne sert plus.
 - **Limite d'essais** : 5 mots de passe faux en 15 minutes depuis une adresse, ou 20 en une heure toutes adresses confondues, bloquent la connexion (même avec le bon mot de passe) le temps que la fenêtre passe.
 - **Alertes par email** (`src/lib/routine-alert.ts`, Resend) à chaque connexion et quand la limite est atteinte, envoyées à `CONTACT_TO` ; sans `RESEND_API_KEY` ou `CONTACT_TO`, rien n'est envoyé.
 - **Base injoignable** : personne n'entre, le formulaire affiche « connexion indisponible ».
@@ -61,7 +69,7 @@ Les variables côté serveur sont toutes déclarées dans `astro.config.mjs` (`e
 
 | Variable | Rôle |
 |----------|------|
-| `ROUTINE_PASSWORD` | le mot de passe : long et aléatoire, tiré du gestionnaire de mots de passe. |
+| `ROUTINE_PASSWORD` | le mot de passe : long et aléatoire, tiré du gestionnaire de mots de passe. Facultatif : sans lui, seules les clés d'accès ouvrent une session. |
 | `STATION_DB_POSTGRES_URL` | la base des sessions (voir « Historique de la station »). Sans elle, personne ne peut se connecter. |
 
 `ROUTINE_SESSION_SECRET` ne sert plus : on peut la supprimer dans Vercel.

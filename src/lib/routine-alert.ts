@@ -10,26 +10,34 @@ const TIMEOUT_MS = 3000;
 
 const SUBJECTS = {
   login: 'Routine : nouvelle connexion',
-  blocked: "Routine : trop d'essais de mot de passe",
+  blocked: "Routine : trop d'essais de connexion",
+  'passkey-added': "Routine : clé d'accès ajoutée",
+  'passkey-removed': "Routine : clé d'accès supprimée",
+};
+
+const FIRST_LINES: Record<keyof typeof SUBJECTS, string> = {
+  login: "Une session vient de s'ouvrir sur /routine.",
+  blocked: "La limite d'essais de connexion vient d'être atteinte : la connexion est bloquée pour un moment.",
+  'passkey-added': "Une clé d'accès vient d'être ajoutée sur /routine/sessions.",
+  'passkey-removed': "Une clé d'accès vient d'être supprimée sur /routine/sessions.",
 };
 
 const when = () =>
   new Intl.DateTimeFormat('fr-FR', { dateStyle: 'full', timeStyle: 'medium', timeZone: 'Europe/Paris' }).format(new Date());
 
-export async function sendAlert(kind: keyof typeof SUBJECTS, client: Client) {
+export async function sendAlert(kind: keyof typeof SUBJECTS, client: Client, detail?: string) {
   if (!RESEND_API_KEY || !CONTACT_TO) return;
   const lines = [
-    kind === 'login'
-      ? "Une session vient de s'ouvrir sur /routine."
-      : "La limite d'essais de mot de passe vient d'être atteinte : la connexion est bloquée pour un moment.",
+    FIRST_LINES[kind],
     '',
+    ...(detail ? [`Détail : ${detail}`] : []),
     `Quand : ${when()}`,
     `Adresse IP : ${client.ip ?? 'inconnue'}`,
     `Navigateur : ${client.userAgent ?? 'inconnu'}`,
     '',
-    kind === 'login'
-      ? "Si ce n'est pas toi : ouvre /routine/sessions, révoque cette session et change ROUTINE_PASSWORD."
-      : "Si ce n'est pas toi qui te trompais, quelqu'un essaie de deviner le mot de passe.",
+    kind === 'blocked'
+      ? "Si ce n'est pas toi qui te trompais, quelqu'un essaie d'entrer."
+      : "Si ce n'est pas toi : ouvre /routine/sessions, révoque les sessions et les clés inconnues, et change ROUTINE_PASSWORD si elle est définie.",
   ];
   try {
     const res = await fetch('https://api.resend.com/emails', {

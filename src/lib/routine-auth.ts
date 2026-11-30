@@ -1,6 +1,8 @@
-/* Accès privé à /routine : un mot de passe, puis une session enregistrée dans la base (lib/db.ts).
+/* Accès privé à /routine : une clé d'accès (passkey, lib/routine-passkey.ts) ou un mot de passe, puis
+ * une session enregistrée dans la base (lib/db.ts).
  *
- * - Le mot de passe (ROUTINE_PASSWORD) est comparé en temps constant.
+ * - Le mot de passe (ROUTINE_PASSWORD) est comparé en temps constant. Sans cette variable, la
+ *   connexion par mot de passe est désactivée : seules les clés d'accès ouvrent une session.
  * - Session : un jeton aléatoire de 256 bits dans un cookie ; la base n'en garde que l'empreinte
  *   SHA-256, avec la date de création, de dernière visite et d'expiration, l'adresse IP et le
  *   navigateur. Chaque session se révoque à part (page /routine/sessions) ; la déconnexion la révoque
@@ -47,13 +49,30 @@ create table if not exists public.routine_login_attempts (
   ok boolean not null
 );
 create index if not exists routine_login_attempts_at on public.routine_login_attempts (at);
+create table if not exists public.routine_passkeys (
+  id text primary key,
+  public_key bytea not null,
+  counter bigint not null default 0,
+  transports text[],
+  name text,
+  created_at timestamptz not null default now(),
+  last_used_at timestamptz
+);
+create table if not exists public.routine_challenges (
+  id uuid primary key default gen_random_uuid(),
+  challenge text not null,
+  kind text not null,
+  created_at timestamptz not null default now()
+);
 alter table public.routine_sessions enable row level security;
 alter table public.routine_login_attempts enable row level security;
+alter table public.routine_passkeys enable row level security;
+alter table public.routine_challenges enable row level security;
 `;
 
 let ready: Promise<void> | null = null;
 /** Crée les tables une fois par instance de fonction (sans effet si elles existent déjà). */
-function ensureTables(sql: postgres.Sql): Promise<void> {
+export function ensureTables(sql: postgres.Sql): Promise<void> {
   ready ??= guard(sql.unsafe(SCHEMA).simple()).then(
     () => undefined,
     (err) => {
@@ -64,8 +83,8 @@ function ensureTables(sql: postgres.Sql): Promise<void> {
   return ready;
 }
 
-/** Le mot de passe et la base sont-ils configurés ? Sinon, personne ne peut se connecter. */
-export const authConfigured = () => Boolean(PASSWORD && database());
+/** Connexion par mot de passe possible ? (ROUTINE_PASSWORD définie) */
+export const passwordLoginEnabled = () => Boolean(PASSWORD);
 
 // Égalité en temps constant : on compare les empreintes SHA-256 (même longueur), pour ne révéler
 // ni le contenu ni la longueur du mot de passe par le temps de réponse.
@@ -82,48 +101,75 @@ export interface Client {
 
 export type LoginResult = 'ok' | 'refused' | 'blocked' | 'unavailable';
 
-/** Vérifie le mot de passe, en tenant compte de la limite d'essais ; ouvre une session si c'est bon. */
+/** Limite d'essais atteinte pour cette adresse, ou toutes adresses confondues ? Renvoie aussi les
+ *  compteurs, pour savoir si l'essai suivant l'atteint. */
+export async function attemptsState(sql: postgres.Sql, ip: string | null) {
+  const [count] = await guard(sql`
+    select
+      count(*) filter (where ip = ${ip} and at > now() - make_interval(mins => ${LIMITS.perIpMinutes})) as per_ip,
+      count(*) as global
+    from public.routine_login_attempts
+    where not ok and at > now() - make_interval(mins => ${LIMITS.globalMinutes})`);
+  const perIp = Number(count.per_ip);
+  const global = Number(count.global);
+  return { perIp, global, blocked: perIp >= LIMITS.perIp || global >= LIMITS.global };
+}
+
+/** Note un essai ; à l'essai raté qui atteint la limite, envoie une alerte. */
+export async function recordAttempt(
+  sql: postgres.Sql,
+  client: Client,
+  ok: boolean,
+  state: { perIp: number; global: number },
+) {
+  await guard(sql`insert into public.routine_login_attempts (ip, ok) values (${client.ip}, ${ok})`);
+  if (!ok && (state.perIp + 1 === LIMITS.perIp || state.global + 1 === LIMITS.global)) await sendAlert('blocked', client);
+}
+
+/** Ouvre une session : jeton dans le cookie, empreinte en base, alerte de connexion. */
+export async function openSession(sql: postgres.Sql, cookies: AstroCookies, client: Client, method: string) {
+  const token = randomBytes(32).toString('base64url');
+  await guard(sql`
+    insert into public.routine_sessions (token_hash, expires_at, ip, user_agent)
+    values (${hashToken(token)}, now() + make_interval(days => ${SESSION_DAYS}), ${client.ip}, ${client.userAgent})`);
+  cookies.set(SESSION_COOKIE, token, {
+    path: '/',
+    httpOnly: true,
+    sameSite: 'strict',
+    // En dev, la page est servie en http://localhost : un cookie `Secure` n'y serait pas renvoyé
+    // par tous les navigateurs
+    secure: !import.meta.env.DEV,
+    maxAge: SESSION_DAYS * 24 * 3600,
+  });
+  await purge(sql);
+  await sendAlert('login', client, method);
+}
+
+/** Adresse et navigateur de la requête, bornés en longueur avant d'aller en base. Astro lève une
+ *  erreur quand l'adresse est inconnue (pas d'en-tête X-Forwarded-For) : elle vaut alors null. */
+export function clientOf(context: { clientAddress: string; request: Request }): Client {
+  let ip: string | null = null;
+  try {
+    ip = context.clientAddress || null;
+  } catch {
+    ip = null;
+  }
+  return { ip: ip?.slice(0, 64) ?? null, userAgent: context.request.headers.get('user-agent')?.slice(0, 300) ?? null };
+}
+
+/** Connexion par mot de passe, en tenant compte de la limite d'essais. */
 export async function login(candidate: string, cookies: AstroCookies, client: Client): Promise<LoginResult> {
   const sql = database();
   if (!PASSWORD || !sql) return 'unavailable';
-  const ip = client.ip?.slice(0, 64) ?? null;
-  const userAgent = client.userAgent?.slice(0, 300) ?? null;
   try {
     await ensureTables(sql);
-    const [count] = await guard(sql`
-      select
-        count(*) filter (where ip = ${ip} and at > now() - make_interval(mins => ${LIMITS.perIpMinutes})) as per_ip,
-        count(*) as global
-      from public.routine_login_attempts
-      where not ok and at > now() - make_interval(mins => ${LIMITS.globalMinutes})`);
-    const perIp = Number(count.per_ip);
-    const global = Number(count.global);
+    const state = await attemptsState(sql, client.ip);
     // Bloqué : on ne compare même pas le mot de passe (et l'essai ne prolonge pas le blocage)
-    if (perIp >= LIMITS.perIp || global >= LIMITS.global) return 'blocked';
-
+    if (state.blocked) return 'blocked';
     const ok = sameText(candidate, PASSWORD);
-    await guard(sql`insert into public.routine_login_attempts (ip, ok) values (${ip}, ${ok})`);
-    if (!ok) {
-      // Alerte une seule fois, au moment où la limite est atteinte
-      if (perIp + 1 === LIMITS.perIp || global + 1 === LIMITS.global) await sendAlert('blocked', { ip, userAgent });
-      return 'refused';
-    }
-
-    const token = randomBytes(32).toString('base64url');
-    await guard(sql`
-      insert into public.routine_sessions (token_hash, expires_at, ip, user_agent)
-      values (${hashToken(token)}, now() + make_interval(days => ${SESSION_DAYS}), ${ip}, ${userAgent})`);
-    cookies.set(SESSION_COOKIE, token, {
-      path: '/',
-      httpOnly: true,
-      sameSite: 'strict',
-      // En dev, la page est servie en http://localhost : un cookie `Secure` n'y serait pas renvoyé
-      // par tous les navigateurs
-      secure: !import.meta.env.DEV,
-      maxAge: SESSION_DAYS * 24 * 3600,
-    });
-    await purge(sql);
-    await sendAlert('login', { ip, userAgent });
+    await recordAttempt(sql, client, ok, state);
+    if (!ok) return 'refused';
+    await openSession(sql, cookies, client, 'mot de passe');
     return 'ok';
   } catch (err) {
     console.error('Routine : connexion impossible,', err instanceof Error ? err.message : err);
@@ -133,6 +179,7 @@ export async function login(candidate: string, cookies: AstroCookies, client: Cl
 
 /** Efface les essais et les sessions terminées de plus de 30 jours. */
 async function purge(sql: postgres.Sql) {
+  await guard(sql`delete from public.routine_challenges where created_at < now() - interval '1 hour'`);
   await guard(sql`delete from public.routine_login_attempts where at < now() - make_interval(days => ${KEEP_DAYS})`);
   await guard(sql`
     delete from public.routine_sessions
@@ -173,7 +220,7 @@ export function currentSession(cookies: AstroCookies): Promise<Session | null> {
 async function findSession(cookies: AstroCookies): Promise<Session | null> {
   const token = cookies.get(SESSION_COOKIE)?.value;
   const sql = database();
-  if (!token || !TOKEN_RE.test(token) || !PASSWORD || !sql) return null;
+  if (!token || !TOKEN_RE.test(token) || !sql) return null;
   try {
     await ensureTables(sql);
     const [row] = await guard(sql`
