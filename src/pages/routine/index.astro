@@ -9,7 +9,7 @@ import Visitor from '../../components/routine/Visitor.astro';
 import { isOwner } from '../../lib/routine-auth';
 
 Astro.response.headers.set('Cache-Control', 'private, no-store');
-if (isOwner(Astro.cookies)) return Astro.rewrite('/routine/tableau');
+if (await isOwner(Astro.cookies)) return Astro.rewrite('/routine/tableau');
 ---
 
 <Visitor />

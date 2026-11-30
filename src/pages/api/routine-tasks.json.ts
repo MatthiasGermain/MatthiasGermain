@@ -17,7 +17,7 @@ const json = (body: unknown, status = 200) =>
  * les listes de tâches. Réservé à la session de Matthias (lib/routine-auth.ts).
  */
 export const GET: APIRoute = async ({ url, cookies }) => {
-  if (!isOwner(cookies)) return json({ error: 'Session requise.' }, 401);
+  if (!(await isOwner(cookies))) return json({ error: 'Session requise.' }, 401);
   const sortKey = parseSortKey(url.searchParams.get('sort'));
 
   try {

@@ -10,7 +10,8 @@ import { langOf, tr } from '../../i18n';
 const lang = langOf(Astro.url);
 const t = tr(lang);
 // Retour d'un mot de passe refusé (login.ts) : le formulaire s'affiche ouvert, avec le message
-const refused = Astro.url.searchParams.get('acces') === 'refuse';
+const access = Astro.url.searchParams.get('acces');
+const refused = access === 'refuse' || access === 'bloque' || access === 'indisponible';
 const REPO = 'https://github.com/MatthiasGermain/routine-station';
 ---
 
@@ -96,7 +97,9 @@ const REPO = 'https://github.com/MatthiasGermain/routine-station';
           <input id="routine-password" name="password" type="password" autocomplete="current-password" required />
           <button class="pill pill-solid pill-sm" type="submit">{t('Entrer', 'Enter')}</button>
         </div>
-        {refused && <p class="access-error" role="alert">{t('Mot de passe incorrect.', 'Wrong password.')}</p>}
+        {access === 'refuse' && <p class="access-error" role="alert">{t('Mot de passe incorrect.', 'Wrong password.')}</p>}
+        {access === 'bloque' && <p class="access-error" role="alert">{t("Trop d'essais : réessayez dans un moment.", 'Too many attempts: try again later.')}</p>}
+        {access === 'indisponible' && <p class="access-error" role="alert">{t('Connexion indisponible pour le moment.', 'Sign-in is unavailable for now.')}</p>}
       </form>
     </details>
   </div>

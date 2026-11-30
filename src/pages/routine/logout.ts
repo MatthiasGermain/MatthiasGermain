@@ -1,11 +1,11 @@
 export const prerender = false;
 
 import type { APIRoute } from 'astro';
-import { closeSession } from '../../lib/routine-auth';
+import { logout } from '../../lib/routine-auth';
 
-/** Bouton « Se déconnecter » du tableau de bord : efface le cookie de session. */
-export const POST: APIRoute = ({ cookies }) => {
-  closeSession(cookies);
+/** Bouton « Se déconnecter » du tableau de bord : révoque la session dans la base et efface le cookie. */
+export const POST: APIRoute = async ({ cookies }) => {
+  await logout(cookies);
   return redirectTo('/routine');
 };
 

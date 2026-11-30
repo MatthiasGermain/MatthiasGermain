@@ -44,27 +44,27 @@ Les variables côté serveur sont toutes déclarées dans `astro.config.mjs` (`e
 ## Accès privé à `/routine`
 
 - **Sans session** : vue visiteur « Station connectée » (aussi sous `/en/routine`, en anglais), sans planning ni tâches. Le lien « Accès privé » ouvre le formulaire de mot de passe.
-- **Avec session** : le tableau de bord (planning, tâches Notion), en `noindex`, avec un bouton de déconnexion.
-- `/api/routine-tasks.json` répond `401` sans session.
-- **Refus par défaut** (`src/middleware.ts`) : toute adresse sous `/routine/` (sauf `login` et `logout`), toute API sous `/api/routine` et `/api/station/command` exigent une session ; sans elle, les pages renvoient vers `/routine` et les API répondent `401`. Une nouvelle page privée se place donc sous `/routine/…` et une nouvelle API sous `/api/routine…` : elles sont protégées sans rien ajouter (chaque route garde quand même son propre contrôle).
+- **Avec session** : le tableau de bord (planning, tâches Notion), en `noindex`, avec les boutons « Sessions » et « Se déconnecter ».
+- **Refus par défaut** (`src/middleware.ts`) : toute adresse sous `/routine/` (sauf `login` et `logout`), toute API sous `/api/routine` et `/api/station/command` exigent une session ; sans elle, les pages renvoient vers `/routine` et les API répondent `401`. Une nouvelle page privée se place donc sous `/routine/…` et une nouvelle API sous `/api/routine…` : elles sont protégées sans rien ajouter (chaque route garde quand même son propre contrôle, avec `await isOwner(cookies)`).
 - En-têtes de sécurité sur toute la partie `/routine` et ses API : pas d'affichage dans un cadre d'un autre site, pas de Referer, formulaires envoyés seulement au site.
-- Cookie de session `__Host-routine_session` en production (`HttpOnly`, `Secure`, `SameSite=Strict`) : arrivé depuis un lien d'un autre site, on voit la vue visiteur ; recharger la page suffit.
 - Les réponses de `/routine` portent `Cache-Control: private, no-store` : Vercel ne doit jamais servir la vue propriétaire à un visiteur.
 
-Deux variables d'environnement, dans `.env` en local et dans Vercel :
+### Sessions (`src/lib/routine-auth.ts`)
+
+- **Enregistrées dans la base** (la même que l'historique de la station, `STATION_DB_POSTGRES_URL`) : un jeton aléatoire de 256 bits dans le cookie, seule son empreinte SHA-256 en base, avec l'adresse IP, le navigateur et les dates. Tables `routine_sessions` et `routine_login_attempts`, créées par le serveur au premier usage (référence : `docs/sql/routine-auth.sql`), RLS activée sans règle.
+- **Durée** : 30 jours au plus, et expiration après 7 jours sans visite.
+- **Révocation** : la page `/routine/sessions` liste les sessions ouvertes (appareil, IP, dates) ; chacune se révoque à part, ou toutes sauf la sienne. La déconnexion révoque aussi la session côté serveur : un cookie copié ne sert plus.
+- **Limite d'essais** : 5 mots de passe faux en 15 minutes depuis une adresse, ou 20 en une heure toutes adresses confondues, bloquent la connexion (même avec le bon mot de passe) le temps que la fenêtre passe.
+- **Alertes par email** (`src/lib/routine-alert.ts`, Resend) à chaque connexion et quand la limite est atteinte, envoyées à `CONTACT_TO` ; sans `RESEND_API_KEY` ou `CONTACT_TO`, rien n'est envoyé.
+- **Base injoignable** : personne n'entre, le formulaire affiche « connexion indisponible ».
+- Cookie `__Host-routine_session` en production (`HttpOnly`, `Secure`, `SameSite=Strict`) : arrivé depuis un lien d'un autre site, on voit la vue visiteur ; recharger la page suffit. Essais et sessions terminées sont effacés au bout de 30 jours.
 
 | Variable | Rôle |
 |----------|------|
-| `ROUTINE_PASSWORD` | le mot de passe. Pas de limite de tentatives (rien n'est stocké) : il doit être long et aléatoire, tiré du gestionnaire de mots de passe. |
-| `ROUTINE_SESSION_SECRET` | la clé qui signe le cookie de session (HMAC-SHA256 de sa date d'expiration, valable 30 jours). La changer révoque toutes les sessions. |
+| `ROUTINE_PASSWORD` | le mot de passe : long et aléatoire, tiré du gestionnaire de mots de passe. |
+| `STATION_DB_POSTGRES_URL` | la base des sessions (voir « Historique de la station »). Sans elle, personne ne peut se connecter. |
 
-Pour générer la clé :
-
-```bash
-node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
-```
-
-Sans ces deux variables, personne ne peut se connecter : `/routine` affiche la vue visiteur.
+`ROUTINE_SESSION_SECRET` ne sert plus : on peut la supprimer dans Vercel.
 
 ## Commandes de la station (`/api/station/command`)
 
