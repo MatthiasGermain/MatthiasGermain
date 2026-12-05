@@ -1,15 +1,20 @@
 ---
 /* Espace Pro de /routine : le temps de travail chez Urbanloop, lu dans la feuille « Pointage
- * Urbanloop » (lib/pointage.ts). Aujourd'hui (arrivée, temps travaillé, heure de départ pour faire la
- * journée), la semaine (graphique par jour), les heures en plus, les départs oubliés, les congés
- * acquis, et le journal complet semaine par semaine (horaires de chaque présence, pause, écart). Page privée (middleware, et contrôle ici). */
+ * Urbanloop » (lib/pointage.ts). Page privée (middleware, et contrôle ici).
+ *
+ * Organisation : l'essentiel d'abord, le détail sur demande.
+ * 1. « Maintenant » : une ligne selon le moment (en poste, journée finie, pas encore pointé,
+ *    week-end), avec l'heure de départ conseillée et les alertes (départ oublié).
+ * 2. Trois chiffres : la semaine, les heures en plus (détail en dépliant), les congés.
+ * 3. La semaine en graphique : toucher un jour en affiche le détail (présences, pause, écart).
+ * 4. Les semaines précédentes, repliées. */
 export const prerender = false;
 
 import Base from '../../layouts/Base.astro';
 import RoutineNav from '../../components/routine/RoutineNav.astro';
 import '../../styles/routine-theme.css';
 import { currentSession } from '../../lib/routine-auth';
-import { formatMinutes, readPointage, type Pointage } from '../../lib/pointage';
+import { formatMinutes, readPointage, type Day, type Pointage } from '../../lib/pointage';
 
 const me = await currentSession(Astro.cookies);
 if (!me) return Astro.redirect('/routine', 303);
@@ -31,18 +36,29 @@ const todayLabel = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'num
 
 const pct = (part: number, whole: number) => (whole > 0 ? Math.max(0, Math.min(100, (part / whole) * 100)) : 0);
 const gapClass = (gap: number) => (gap > 0 ? 'plus' : gap < 0 ? 'minus' : '');
+const fm = formatMinutes;
+const range = (p: { arrival: Date; departure: Date | null }) =>
+  `${hour.format(p.arrival)} → ${p.departure ? hour.format(p.departure) : '…'}`;
+const shortDay = (label: string) => label.replace(/\/\d{4}$/, '');
+const sum = (d: Day, key: 'presence' | 'pause') => d.periods.reduce((total, p) => total + p[key], 0);
+
 const t = data?.today;
 const week = data?.week;
-const leave = data ? Math.floor(data.leaveAcquired * 10) / 10 : 0;
 const ot = data?.overtime;
+const leave = data ? Math.floor(data.leaveAcquired * 10) / 10 : 0;
 
-// Graphique de la semaine : échelle commune, au moins 10 h, ligne de l'attendu par jour
+// Le moment : en poste, journée finie, pas encore pointé, ou jour sans travail attendu
+const state = !t ? null : t.openSince ? 'open' : t.arrivedAt ? 'done' : t.expected > 0 ? 'waiting' : 'off';
+
+// Graphique : échelle commune (au moins 10 h), ligne de l'attendu
 const dayTarget = data?.weekDays.find((d) => d.day?.expected)?.day?.expected ?? 480;
 const scaleMax = Math.max(600, ...(data?.weekDays.map((d) => d.day?.worked ?? 0) ?? []));
 const h = (minutes: number) => `${(minutes / scaleMax) * 100}%`;
-const range = (p: { arrival: Date; departure: Date | null }) =>
-  `${hour.format(p.arrival)} → ${p.departure ? hour.format(p.departure) : 'en cours'}`;
-const shortDay = (label: string) => label.replace(/\/\d{4}$/, '');
+// Jour affiché d'abord : aujourd'hui s'il est dans la semaine, sinon le dernier jour pointé
+const shown = data?.weekDays.filter((w) => w.day);
+const selected = (shown?.find((w) => w.day?.isToday) ?? shown?.at(-1))?.key;
+
+const previousWeeks = data?.journal.filter((w) => !w.current) ?? [];
 ---
 
 <Base lang="fr" title="Pro - Routine" description="Temps de travail." favicon="/favicon-routine.svg">
@@ -66,9 +82,9 @@ const shortDay = (label: string) => label.replace(/\/\d{4}$/, '');
       !data && !error && (
         <section class="card notice">
           <h2 class="section-title">Pointage non relié</h2>
-          <p class="section-hint">
-            Ajoutez POINTAGE_URL (adresse /exec du script Google) et POINTAGE_READ_KEY (clé de lecture, onglet
-            Réglages de la feuille) dans les variables d'environnement de Vercel, puis redéployez.
+          <p class="hint">
+            Ajoutez POINTAGE_URL (adresse /exec du script Google) et POINTAGE_READ_KEY (clé de lecture, Réglages!B7)
+            dans les variables d'environnement de Vercel, puis redéployez.
           </p>
         </section>
       )
@@ -76,255 +92,206 @@ const shortDay = (label: string) => label.replace(/\/\d{4}$/, '');
     {
       error && (
         <p class="pro-error" role="alert">
-          Feuille de pointage injoignable pour l'instant (script Google en panne, clé de lecture refusée, ou
-          script pas encore redéployé avec la lecture).
+          Feuille de pointage injoignable pour l'instant (script Google en panne ou clé de lecture refusée).
         </p>
       )
     }
 
     {
       data && t && (
-        <div class="pro-grid">
-          <section class="card today">
-            <header class="section-header">
-              <h2 class="section-title">Aujourd'hui</h2>
-              <span class="section-count">{todayLabel}</span>
-            </header>
-
-            <div
-              class="big"
-              data-live={t.openSince?.toISOString()}
-              data-closed={t.closedWorked}
-              data-expected={t.expected}
-              data-threshold={data.rules.threshold}
-              data-pause={data.rules.pause}
-            >
-              <b data-worked>{formatMinutes(t.worked)}</b>
-              {t.expected > 0 && <span> sur {formatMinutes(t.expected)}</span>}
+        <div class="pro-wrap">
+          {/* 1. Maintenant */}
+          <section class:list={['card', 'now', state]}>
+            <div class="now-main">
+              <p class="now-label">
+                {state === 'open' && <span class="live-dot" aria-hidden="true" />}
+                <span>
+                  {state === 'open' && <>En poste depuis {hour.format(t.openSince!)}</>}
+                  {state === 'done' && <>Journée terminée</>}
+                  {state === 'waiting' && <>Pas encore pointé</>}
+                  {state === 'off' && <>Pas de travail prévu aujourd'hui</>}
+                </span>
+                <small>{todayLabel}</small>
+              </p>
+              {state !== 'off' && state !== 'waiting' && (
+                <div
+                  class="now-figures"
+                  data-live={t.openSince?.toISOString()}
+                  data-closed={t.closedWorked}
+                  data-expected={t.expected}
+                  data-threshold={data.rules.threshold}
+                  data-pause={data.rules.pause}
+                >
+                  <b data-worked>{fm(t.worked)}</b>
+                  {t.expected > 0 && <span>sur {fm(t.expected)}</span>}
+                  {state === 'done' && <span class:list={['chip', gapClass(t.worked - t.expected)]}>{fm(t.worked - t.expected, true)}</span>}
+                </div>
+              )}
             </div>
-            {t.expected > 0 && (
+            {t.leaveAt && (
+              <div class="leave">
+                <span>Départ pour faire la journée</span>
+                <b>{hour.format(t.leaveAt)}</b>
+              </div>
+            )}
+            {state !== 'off' && t.expected > 0 && (
               <div class="bar" aria-hidden="true">
                 <i data-bar style={`width:${pct(t.worked, t.expected)}%`} />
               </div>
             )}
-
-            <ul class="facts">
-              {t.arrivedAt ? (
-                <li>
-                  <span>Arrivée</span>
-                  <b>{hour.format(t.arrivedAt)}</b>
-                </li>
-              ) : (
-                <li>
-                  <span>{t.expected > 0 ? 'Pas encore pointé' : 'Jour non travaillé'}</span>
-                </li>
-              )}
-              {t.openSince && (
-                <li>
-                  <span class="live-dot">En poste depuis</span>
-                  <b>{hour.format(t.openSince)}</b>
-                </li>
-              )}
-              {t.leaveAt && (
-                <li class="leave">
-                  <span>Départ pour faire la journée</span>
-                  <b>{hour.format(t.leaveAt)}</b>
-                </li>
-              )}
-              {t.arrivedAt && !t.openSince && t.expected > 0 && (
-                <li>
-                  <span>Écart du jour</span>
-                  <b class={gapClass(t.worked - t.expected)}>{formatMinutes(t.worked - t.expected, true)}</b>
-                </li>
-              )}
-            </ul>
-            <p class="section-hint small">
-              Pause de {data.rules.pause} min déduite au-delà de {formatMinutes(data.rules.threshold)} de présence.
-            </p>
+            {data.missingDepartures.length > 0 && (
+              <p class="warn" role="alert">
+                <b>Départ oublié</b> le {data.missingDepartures.map((d) => dayHour.format(d)).join(', ')} : à compléter
+                dans la feuille (onglet Pointages).
+              </p>
+            )}
           </section>
 
-          <section class="card">
-            <header class="section-header">
-              <h2 class="section-title">Semaine</h2>
-              {week && <span class="section-count">du {week.start.slice(0, 5)}</span>}
-            </header>
-            {week ? (
-              <>
-                <div class="big">
-                  <b>{formatMinutes(week.worked)}</b>
-                  <span> sur {formatMinutes(week.expected)}</span>
-                </div>
-                <div class="bar" aria-hidden="true">
-                  <i style={`width:${pct(week.worked, week.expected)}%`} />
-                </div>
-              </>
-            ) : (
-              <p class="empty">Aucun pointage cette semaine.</p>
+          {/* 2. Trois chiffres */}
+          <div class="tiles">
+            <section class="card tile">
+              <h2 class="tile-title">Semaine</h2>
+              {week ? (
+                <>
+                  <p class="tile-value">
+                    {fm(week.worked)} <small>/ {fm(week.expected)}</small>
+                  </p>
+                  <div class="bar" aria-hidden="true">
+                    <i style={`width:${pct(week.worked, week.expected)}%`} />
+                  </div>
+                  <p class="tile-sub">
+                    {week.worked >= week.expected ? 'Objectif atteint' : `Reste ${fm(week.expected - week.worked)}`}
+                  </p>
+                </>
+              ) : (
+                <p class="tile-sub">Aucun pointage cette semaine.</p>
+              )}
+            </section>
+
+            {ot && (
+              <section class="card tile">
+                <h2 class="tile-title">Heures en plus</h2>
+                <p class:list={['tile-value', gapClass(ot.total)]}>{fm(ot.total, true)}</p>
+                <details class="more">
+                  <summary>Détail</summary>
+                  <ul class="facts">
+                    <li><span>Cette semaine</span><b class={gapClass(ot.week)}>{fm(ot.week, true)}</b></li>
+                    <li><span>Ce mois-ci</span><b class={gapClass(ot.month)}>{fm(ot.month, true)}</b></li>
+                    <li><span>Semaines terminées</span><b class={gapClass(data.balance)}>{fm(data.balance, true)}</b></li>
+                    <li><span>Moyenne par jour</span><b>{ot.daysCounted ? fm(ot.average) : '—'}</b></li>
+                    <li><span>Jours au-delà de {fm(dayTarget)}</span><b>{ot.daysOver} / {ot.daysCounted}</b></li>
+                    {ot.longest && (
+                      <li><span>Plus longue journée</span><b>{fm(ot.longest.worked)} <small>{shortDay(ot.longest.label)}</small></b></li>
+                    )}
+                  </ul>
+                  <p class="hint">
+                    Jours terminés seulement (aujourd'hui compte demain). Les semaines terminées comptent aussi les jours
+                    non pointés. Pause de {data.rules.pause} min déduite sur une présence de plus de {fm(data.rules.threshold)}.
+                  </p>
+                </details>
+              </section>
             )}
 
-            <figure class="chart" aria-label="Heures travaillées par jour cette semaine">
-              <div class="plot">
-                <span class="target" style={`bottom:${h(dayTarget)}`}>
-                  <em>{formatMinutes(dayTarget)}</em>
-                </span>
-                {data.weekDays.map((w) => (
-                  <div class:list={['col', { future: w.future, today: w.day?.isToday }]} tabindex={w.day ? 0 : undefined}>
-                    {w.day && w.day.worked > 0 && <i class="fill" style={`height:${h(w.day.worked)}`} />}
-                    {w.day && (
-                      <span class="tip" role="tooltip">
-                        <b>{w.day.label}</b>
-                        {w.day.periods.map((p) => <span>{range(p)}</span>)}
-                        <span>
-                          Travail {formatMinutes(w.day.worked)} · <span class={gapClass(w.day.gap)}>{formatMinutes(w.day.gap, true)}</span>
-                        </span>
-                      </span>
-                    )}
+            <section class="card tile">
+              <h2 class="tile-title">Congés acquis</h2>
+              <p class="tile-value">{leave.toLocaleString('fr-FR')} <small>jour{leave >= 2 ? 's' : ''}</small></p>
+              <p class="tile-sub">
+                2,08 j par mois{data.firstDay && <> depuis le {data.firstDay.toLocaleDateString('fr-FR', { timeZone: PARIS })}</>}
+              </p>
+            </section>
+          </div>
+
+          {/* 3. La semaine : graphique et détail du jour choisi */}
+          <section class="card week-card">
+            <header class="section-header">
+              <h2 class="section-title">Cette semaine</h2>
+              <span class="section-count">touchez un jour</span>
+            </header>
+            <div class="week-body">
+              <figure class="chart" aria-label="Heures travaillées par jour cette semaine">
+                <div class="plot">
+                  <span class="target" style={`bottom:${h(dayTarget)}`}><em>{fm(dayTarget).replace(' h ', 'h')}</em></span>
+                  {data.weekDays.map((w) => (
+                    <button
+                      type="button"
+                      class:list={['col', { future: w.future, today: w.day?.isToday }]}
+                      data-day={w.key}
+                      aria-pressed={w.key === selected ? 'true' : 'false'}
+                      disabled={!w.day}
+                      aria-label={w.day ? `${w.day.label} : ${fm(w.day.worked)}` : `${w.short} : pas de pointage`}
+                    >
+                      {w.day && w.day.worked > 0 && <i class="fill" style={`height:${h(w.day.worked)}`} />}
+                    </button>
+                  ))}
+                </div>
+                <div class="axis" aria-hidden="true">
+                  {data.weekDays.map((w) => (
+                    <span class:list={{ sel: w.key === selected }} data-axis={w.key}>
+                      {w.short}
+                      <b>{w.day && w.day.worked > 0 ? fm(w.day.worked).replace(' h ', 'h') : w.future ? ' ' : '—'}</b>
+                    </span>
+                  ))}
+                </div>
+              </figure>
+
+              <div class="day-panels">
+                {data.weekDays.filter((w) => w.day).map(({ key, day }) => (
+                  <div class="day-panel" data-panel={key} hidden={key !== selected}>
+                    <p class="day-title">{shortDay(day!.label)}{day!.isToday && <span class="badge">Aujourd'hui</span>}</p>
+                    <ul class="periods">
+                      {day!.periods.map((p) => (
+                        <li>
+                          <span>{range(p)}</span>
+                          <b>{p.departure ? fm(p.work) : 'en cours'}</b>
+                        </li>
+                      ))}
+                    </ul>
+                    <ul class="facts">
+                      <li><span>Présence</span><b>{fm(sum(day!, 'presence'))}</b></li>
+                      <li><span>Pause déduite</span><b>{fm(sum(day!, 'pause'))}</b></li>
+                      <li><span>Travail</span><b>{fm(day!.worked)}</b></li>
+                      <li>
+                        <span>Écart</span>
+                        <b class={day!.isToday ? '' : gapClass(day!.gap)}>{day!.isToday ? 'en cours' : fm(day!.gap, true)}</b>
+                      </li>
+                    </ul>
                   </div>
                 ))}
+                {!selected && <p class="empty">Aucun jour pointé cette semaine.</p>}
               </div>
-              <div class="axis">
-                {data.weekDays.map((w) => (
-                  <span class:list={{ today: w.day?.isToday }}>
-                    {w.short}
-                    <b>{w.day && w.day.worked > 0 ? formatMinutes(w.day.worked).replace(' h ', 'h') : w.future ? '' : '—'}</b>
-                  </span>
-                ))}
-              </div>
-            </figure>
+            </div>
           </section>
 
-          <section class="card">
-            <header class="section-header">
-              <h2 class="section-title">Heures en plus</h2>
-              <span class="section-count">jours terminés</span>
-            </header>
-            {ot && (
-              <>
-                <div class="big">
-                  <b class={gapClass(ot.total)}>{formatMinutes(ot.total, true)}</b>
-                  <span> au total</span>
-                </div>
-                <ul class="facts">
-                  <li>
-                    <span>Cette semaine</span>
-                    <b class={gapClass(ot.week)}>{formatMinutes(ot.week, true)}</b>
-                  </li>
-                  <li>
-                    <span>Ce mois-ci</span>
-                    <b class={gapClass(ot.month)}>{formatMinutes(ot.month, true)}</b>
-                  </li>
-                  <li>
-                    <span>Semaines terminées</span>
-                    <b class={gapClass(data.balance)}>{formatMinutes(data.balance, true)}</b>
-                  </li>
-                  <li>
-                    <span>Moyenne par jour</span>
-                    <b>{ot.daysCounted ? formatMinutes(ot.average) : '—'}</b>
-                  </li>
-                  <li>
-                    <span>Jours au-delà de l'attendu</span>
-                    <b>{ot.daysOver} / {ot.daysCounted}</b>
-                  </li>
-                  {ot.longest && (
-                    <li>
-                      <span>Plus longue journée</span>
-                      <b>{formatMinutes(ot.longest.worked)} <small>({shortDay(ot.longest.label)})</small></b>
-                    </li>
-                  )}
-                </ul>
-                <p class="section-hint small">
-                  Écart à l'attendu de la feuille : les semaines terminées comptent aussi les jours non pointés ;
-                  aujourd'hui entre dans le total demain.
-                </p>
-              </>
-            )}
-          </section>
+          {/* 4. Semaines précédentes, repliées */}
+          {previousWeeks.length > 0 && (
+            <details class="card history">
+              <summary class="section-header">
+                <h2 class="section-title">Semaines précédentes</h2>
+                <span class="section-count">{previousWeeks.length}</span>
+              </summary>
+              {previousWeeks.map((w) => (
+                <details class="week">
+                  <summary>
+                    <span class="week-name">Semaine du {w.start.slice(0, 5)}</span>
+                    <span class="week-total">{fm(w.worked)} <small>/ {fm(w.expected)}</small></span>
+                    <span class:list={['week-gap', gapClass(w.gap)]}>{fm(w.gap, true)}</span>
+                  </summary>
+                  <ul class="history-days">
+                    {w.days.map((d) => (
+                      <li>
+                        <span class="hd-day">{shortDay(d.label)}</span>
+                        <span class="hd-times">{d.periods.map((p) => <span>{range(p)}</span>)}</span>
+                        <b>{fm(d.worked)}</b>
+                        <span class:list={['hd-gap', gapClass(d.gap)]}>{fm(d.gap, true)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              ))}
+            </details>
+          )}
 
-          <section class="card">
-            <header class="section-header">
-              <h2 class="section-title">À savoir</h2>
-            </header>
-
-            {data.missingDepartures.length > 0 && (
-              <div class="warn" role="alert">
-                <b>Départ oublié</b>
-                <p>
-                  {data.missingDepartures.map((d) => dayHour.format(d)).join(', ')} : à compléter dans l'onglet Pointages
-                  (colonne Départ).
-                </p>
-              </div>
-            )}
-
-            <ul class="facts">
-              <li>
-                <span>Congés acquis</span>
-                <b>{leave.toLocaleString('fr-FR')} j</b>
-              </li>
-              {data.firstDay && (
-                <li>
-                  <span>Premier pointage</span>
-                  <b>{data.firstDay.toLocaleDateString('fr-FR', { timeZone: PARIS })}</b>
-                </li>
-              )}
-            </ul>
-
-            <p class="section-hint small">Feuille lue à {hour.format(data.fetchedAt)} (mise en cache une minute).</p>
-          </section>
-
-          <section class="card journal">
-            <header class="section-header">
-              <h2 class="section-title">Journal</h2>
-              <span class="section-count">{data.journal.length} semaine{data.journal.length > 1 ? 's' : ''}</span>
-            </header>
-            {data.journal.length === 0 && <p class="empty">Aucun jour pointé pour l'instant.</p>}
-            {data.journal.map((w, i) => (
-              <details class="week" open={i === 0}>
-                <summary>
-                  <span class="week-name">
-                    Semaine du {w.start.slice(0, 5)}
-                    {w.current && <span class="badge">En cours</span>}
-                  </span>
-                  <span class="week-total">
-                    {formatMinutes(w.worked)} <small>/ {formatMinutes(w.expected)}</small>
-                  </span>
-                  <span class:list={['week-gap', gapClass(w.gap)]}>{w.current ? '' : formatMinutes(w.gap, true)}</span>
-                </summary>
-                {w.days.length ? (
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Jour</th>
-                        <th class="wide">Horaires</th>
-                        <th class="num opt">Présence</th>
-                        <th class="num opt">Pause</th>
-                        <th class="num">Travail</th>
-                        <th class="num">Écart</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {w.days.map((d) => (
-                        <tr class:list={{ today: d.isToday }}>
-                          <td class="day">
-                            {shortDay(d.label)}
-                            <span class="times inline">{d.periods.map((p) => <span>{range(p)}</span>)}</span>
-                          </td>
-                          <td class="times wide">
-                            {d.periods.length ? d.periods.map((p) => <span>{range(p)}</span>) : <span class="muted">—</span>}
-                          </td>
-                          <td class="num opt">{formatMinutes(d.periods.reduce((sum, p) => sum + p.presence, 0))}</td>
-                          <td class="num opt">{formatMinutes(d.periods.reduce((sum, p) => sum + p.pause, 0))}</td>
-                          <td class="num strong">{formatMinutes(d.worked)}</td>
-                          <td class:list={['num', gapClass(d.gap)]}>{d.isToday ? 'en cours' : formatMinutes(d.gap, true)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                ) : (
-                  <p class="empty">Aucun jour pointé.</p>
-                )}
-              </details>
-            ))}
-          </section>
+          <p class="footnote">Feuille lue à {hour.format(data.fetchedAt)}</p>
         </div>
       )
     }
@@ -336,7 +303,7 @@ const shortDay = (label: string) => label.replace(/\/\d{4}$/, '');
 
   startRoutineTheme();
 
-  // Présence en cours : le temps travaillé avance chaque minute, sans recharger la page
+  // Présence en cours : le temps travaillé avance sans recharger la page
   const live = document.querySelector<HTMLElement>('[data-live]');
   if (live?.dataset.live) {
     const since = new Date(live.dataset.live).getTime();
@@ -355,6 +322,16 @@ const shortDay = (label: string) => label.replace(/\/\d{4}$/, '');
     tick();
     setInterval(tick, 30000);
   }
+
+  // Graphique : toucher un jour affiche son détail
+  document.querySelectorAll<HTMLButtonElement>('.col[data-day]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const key = button.dataset.day!;
+      document.querySelectorAll<HTMLElement>('.col[data-day]').forEach((b) => b.setAttribute('aria-pressed', String(b === button)));
+      document.querySelectorAll<HTMLElement>('[data-panel]').forEach((p) => (p.hidden = p.dataset.panel !== key));
+      document.querySelectorAll<HTMLElement>('[data-axis]').forEach((a) => a.classList.toggle('sel', a.dataset.axis === key));
+    });
+  });
 </script>
 
 <style>
@@ -373,137 +350,27 @@ const shortDay = (label: string) => label.replace(/\/\d{4}$/, '');
     box-sizing: border-box;
     padding: 20px;
   }
-
   h1 {
     text-align: center;
     margin: 10px 0 28px;
   }
-
-  .pro-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 20px;
-    max-width: 1100px;
+  .pro-wrap {
+    max-width: 1000px;
     margin: 0 auto;
-    align-items: start;
+    display: grid;
+    gap: 16px;
   }
   .notice {
     max-width: 640px;
     margin: 0 auto;
   }
 
-  .section-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    gap: 12px;
-    padding-bottom: 12px;
-    margin-bottom: 14px;
-    border-bottom: 1px solid var(--glass-soft-border);
-  }
-  .section-title {
-    margin: 0;
-    font-size: 0.9em;
-    font-weight: 700;
-    color: var(--raisin);
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-  }
-  .section-count {
-    font-size: 0.82em;
-    color: var(--cyan);
-    font-weight: 600;
-  }
-  .section-hint {
+  .hint {
     margin: 10px 0 0;
-    font-size: 0.85em;
+    font-size: 0.76em;
     line-height: 1.55;
     opacity: 0.68;
   }
-  .section-hint.small {
-    font-size: 0.74em;
-    margin-top: 16px;
-  }
-
-  .big {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-  .big b {
-    font-size: 2.3em;
-    font-weight: 800;
-    color: var(--raisin);
-    font-variant-numeric: tabular-nums;
-    letter-spacing: -0.02em;
-  }
-  .big span {
-    font-size: 0.95em;
-    opacity: 0.65;
-    font-weight: 500;
-  }
-
-  .bar {
-    height: 8px;
-    margin: 12px 0 16px;
-    border-radius: 9999px;
-    background: var(--glass-soft);
-    border: 1px solid var(--glass-soft-border);
-    overflow: hidden;
-  }
-  .bar i {
-    display: block;
-    height: 100%;
-    border-radius: inherit;
-    background: linear-gradient(90deg, var(--indigo), var(--sunglow));
-    transition: width 0.6s var(--ease-signature);
-  }
-
-  .facts {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    gap: 2px;
-  }
-  .facts li {
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    gap: 12px;
-    padding: 7px 0;
-    font-size: 0.88em;
-    border-bottom: 1px dashed var(--glass-soft-border);
-  }
-  .facts li:last-child {
-    border-bottom: 0;
-  }
-  .facts span {
-    opacity: 0.75;
-  }
-  .facts b {
-    font-weight: 700;
-    color: var(--raisin);
-    font-variant-numeric: tabular-nums;
-  }
-  .facts .leave b {
-    background: var(--sunglow);
-    color: #1e2952;
-    border-radius: 9999px;
-    padding: 2px 10px;
-  }
-  .live-dot::before {
-    content: '';
-    display: inline-block;
-    width: 8px;
-    height: 8px;
-    margin-right: 8px;
-    border-radius: 50%;
-    background: #3fb27f;
-    box-shadow: 0 0 0 3px rgba(63, 178, 127, 0.25);
-  }
-
   .plus {
     color: #2f9b6b !important;
   }
@@ -517,17 +384,249 @@ const shortDay = (label: string) => label.replace(/\/\d{4}$/, '');
     color: #ff8a8a !important;
   }
 
-  /* Graphique de la semaine : une barre par jour ouvré, ligne de l'attendu */
+  .bar {
+    height: 6px;
+    border-radius: 9999px;
+    background: var(--glass-soft);
+    border: 1px solid var(--glass-soft-border);
+    overflow: hidden;
+  }
+  .bar i {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, var(--indigo), var(--sunglow));
+    transition: width 0.6s var(--ease-signature);
+  }
+
+  /* 1. Maintenant */
+  .now {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 14px 24px;
+    align-items: center;
+    padding: 20px 24px;
+  }
+  .now .bar,
+  .now .warn {
+    grid-column: 1 / -1;
+  }
+  .now.off,
+  .now.waiting {
+    padding: 16px 24px;
+  }
+  .now-main {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px 24px;
+    flex-wrap: wrap;
+  }
+  .now-label {
+    margin: 0;
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    font-size: 1.05em;
+    font-weight: 700;
+    color: var(--raisin);
+  }
+  .now-label small {
+    font-size: 0.75em;
+    font-weight: 500;
+    color: var(--cyan);
+  }
+  .live-dot {
+    align-self: center;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: #3fb27f;
+    box-shadow: 0 0 0 3px rgba(63, 178, 127, 0.25);
+  }
+  .now-figures {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .now-figures b {
+    font-size: 1.9em;
+    font-weight: 800;
+    color: var(--raisin);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
+  }
+  .now-figures > span {
+    font-size: 0.88em;
+    opacity: 0.65;
+  }
+  .now-figures .chip {
+    opacity: 1;
+    font-weight: 700;
+  }
+  .leave {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
+    font-size: 0.75em;
+  }
+  .leave span {
+    opacity: 0.7;
+  }
+  .leave b {
+    font-size: 1.5em;
+    background: var(--sunglow);
+    color: #1e2952;
+    border-radius: 9999px;
+    padding: 2px 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .warn {
+    margin: 0;
+    padding: 9px 14px;
+    border-radius: 10px;
+    border: 1px solid rgba(214, 69, 69, 0.4);
+    border-left: 3px solid #d64545;
+    background: rgba(214, 69, 69, 0.08);
+    font-size: 0.82em;
+    line-height: 1.5;
+  }
+  .warn b {
+    color: #d64545;
+  }
+
+  /* 2. Trois chiffres */
+  .tiles {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+    align-items: start;
+  }
+  .tile {
+    padding: 18px 20px;
+    display: grid;
+    gap: 8px;
+  }
+  .tile-title {
+    margin: 0;
+    font-size: 0.72em;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--cyan);
+  }
+  .tile-value {
+    margin: 0;
+    font-size: 1.7em;
+    font-weight: 800;
+    color: var(--raisin);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
+  }
+  .tile-value small {
+    font-size: 0.5em;
+    font-weight: 500;
+    opacity: 0.6;
+    letter-spacing: 0;
+  }
+  .tile-sub {
+    margin: 0;
+    font-size: 0.78em;
+    opacity: 0.7;
+  }
+  .more summary {
+    cursor: pointer;
+    font-size: 0.78em;
+    font-weight: 600;
+    color: var(--cyan);
+    list-style: none;
+  }
+  .more summary::-webkit-details-marker {
+    display: none;
+  }
+  .more summary::after {
+    content: ' ▾';
+  }
+  .more[open] summary::after {
+    content: ' ▴';
+  }
+  .more .facts {
+    margin-top: 8px;
+  }
+
+  .facts {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .facts li {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    padding: 6px 0;
+    font-size: 0.82em;
+    border-bottom: 1px dashed var(--glass-soft-border);
+  }
+  .facts li:last-child {
+    border-bottom: 0;
+  }
+  .facts span {
+    opacity: 0.75;
+  }
+  .facts b {
+    font-weight: 700;
+    color: var(--raisin);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .facts small {
+    font-weight: 500;
+    opacity: 0.65;
+    text-transform: capitalize;
+  }
+
+  /* 3. Semaine */
+  .section-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    padding-bottom: 12px;
+    margin-bottom: 16px;
+    border-bottom: 1px solid var(--glass-soft-border);
+  }
+  .section-title {
+    margin: 0;
+    font-size: 0.9em;
+    font-weight: 700;
+    color: var(--raisin);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  .section-count {
+    font-size: 0.78em;
+    color: var(--cyan);
+    font-weight: 600;
+  }
+  .week-body {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 28px;
+    align-items: start;
+  }
   .chart {
-    margin: 18px 0 0;
+    margin: 0;
   }
   .plot {
     position: relative;
-    margin-right: 40px;
-    height: 130px;
+    margin-right: 34px;
+    height: 150px;
     display: grid;
     grid-template-columns: repeat(5, 1fr);
-    gap: 10px;
+    gap: 8px;
     align-items: end;
     border-bottom: 1px solid var(--glass-soft-border);
   }
@@ -542,9 +641,9 @@ const shortDay = (label: string) => label.replace(/\/\d{4}$/, '');
   }
   .target em {
     position: absolute;
-    right: -40px;
+    right: -34px;
     top: -9px;
-    width: 36px;
+    width: 30px;
     text-align: right;
     font-style: normal;
     font-size: 0.68em;
@@ -552,136 +651,157 @@ const shortDay = (label: string) => label.replace(/\/\d{4}$/, '');
     color: var(--cyan);
   }
   .col {
-    position: relative;
     height: 100%;
     display: flex;
     align-items: flex-end;
     justify-content: center;
-    border-radius: 6px 6px 0 0;
-    outline: none;
+    padding: 0;
+    border: 0;
+    border-radius: 8px 8px 0 0;
+    background: transparent;
+    cursor: pointer;
+    font: inherit;
   }
-  .col:hover,
-  .col:focus-visible {
+  .col:disabled {
+    cursor: default;
+  }
+  .col:not(:disabled):hover,
+  .col[aria-pressed='true'] {
     background: var(--glass-soft);
+  }
+  .col:focus-visible {
+    outline: 2px solid var(--indigo);
+    outline-offset: 2px;
   }
   .col.future {
     background: repeating-linear-gradient(135deg, transparent 0 6px, var(--glass-soft) 6px 8px);
   }
   .fill {
     display: block;
-    width: 62%;
-    max-width: 44px;
+    width: 58%;
+    max-width: 40px;
     border-radius: 4px 4px 0 0;
+    background: color-mix(in srgb, var(--indigo) 55%, transparent);
+    transition: background 0.2s var(--ease-signature);
+  }
+  .col[aria-pressed='true'] .fill {
     background: var(--indigo);
   }
   .col.today .fill {
-    background: repeating-linear-gradient(135deg, var(--indigo) 0 6px, color-mix(in srgb, var(--indigo) 65%, transparent) 6px 9px);
-  }
-  .tip {
-    position: absolute;
-    top: 4px;
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 5;
-    display: none;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 150px;
-    padding: 8px 10px;
-    border-radius: 10px;
-    background: var(--cream);
-    border: 1px solid var(--glass-border);
-    box-shadow: 0 6px 20px rgba(30, 41, 82, 0.2);
-    font-size: 0.74em;
-    line-height: 1.4;
-    white-space: nowrap;
-    color: var(--foreground);
-  }
-  .tip b {
-    text-transform: capitalize;
-    color: var(--raisin);
-  }
-  .col:first-of-type .tip {
-    left: 0;
-    transform: none;
-  }
-  .col:last-of-type .tip {
-    left: auto;
-    right: 0;
-    transform: none;
-  }
-  .col:hover .tip,
-  .col:focus-visible .tip {
-    display: flex;
+    background-image: repeating-linear-gradient(135deg, transparent 0 6px, rgba(255, 255, 255, 0.35) 6px 9px);
   }
   .axis {
-    margin-right: 40px;
+    margin-right: 34px;
     display: grid;
     grid-template-columns: repeat(5, 1fr);
-    gap: 10px;
+    gap: 8px;
     margin-top: 6px;
     text-align: center;
     font-size: 0.72em;
-    opacity: 0.75;
   }
   .axis span {
     display: grid;
+    opacity: 0.6;
+  }
+  .axis span.sel {
+    opacity: 1;
+    font-weight: 700;
+    color: var(--raisin);
   }
   .axis b {
     font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
-  .axis .today {
-    opacity: 1;
-    font-weight: 700;
-  }
-
-  .facts small {
-    font-weight: 500;
-    opacity: 0.65;
-    text-transform: capitalize;
-  }
-
-  /* Journal : une semaine par bloc dépliable, un jour par ligne */
-  .journal {
-    grid-column: 1 / -1;
-  }
-  .week {
-    border: 1px solid var(--glass-soft-border);
-    background: var(--glass-soft);
-    border-radius: 12px;
-    margin-bottom: 10px;
-    overflow: hidden;
-  }
-  .week summary {
-    display: grid;
-    grid-template-columns: 1fr auto 6em;
-    gap: 14px;
-    align-items: center;
-    padding: 11px 16px;
-    cursor: pointer;
-    list-style: none;
-    font-size: 0.9em;
-  }
-  .week summary::-webkit-details-marker {
-    display: none;
-  }
-  .week-name {
+  .day-title {
+    margin: 0 0 10px;
     display: flex;
     align-items: center;
     gap: 10px;
     font-weight: 700;
     color: var(--raisin);
+    text-transform: capitalize;
   }
-  .week-name::before {
+  .badge {
+    font-size: 0.66em;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: #1e2952;
+    background: var(--sunglow);
+    border-radius: 9999px;
+    padding: 2px 8px;
+  }
+  .periods {
+    list-style: none;
+    margin: 0 0 10px;
+    padding: 0;
+    display: grid;
+    gap: 6px;
+  }
+  .periods li {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 7px 12px;
+    border-radius: 10px;
+    background: var(--glass-soft);
+    border: 1px solid var(--glass-soft-border);
+    font-size: 0.84em;
+    font-variant-numeric: tabular-nums;
+  }
+  .periods b {
+    color: var(--raisin);
+  }
+
+  /* 4. Semaines précédentes */
+  .history > summary {
+    cursor: pointer;
+    list-style: none;
+    margin-bottom: 0;
+    padding-bottom: 0;
+    border-bottom: 0;
+  }
+  .history > summary::-webkit-details-marker {
+    display: none;
+  }
+  .history > summary .section-title::before {
     content: '›';
     display: inline-block;
+    margin-right: 10px;
     transition: transform 0.2s var(--ease-signature);
   }
-  .week[open] .week-name::before {
+  .history[open] > summary .section-title::before {
     transform: rotate(90deg);
   }
-  .week-total {
+  .history[open] > summary {
+    margin-bottom: 14px;
+  }
+  .week {
+    border: 1px solid var(--glass-soft-border);
+    background: var(--glass-soft);
+    border-radius: 12px;
+    margin-bottom: 8px;
+    overflow: hidden;
+  }
+  .week summary {
+    display: grid;
+    grid-template-columns: 1fr auto 5.5em;
+    gap: 14px;
+    align-items: center;
+    padding: 10px 16px;
+    cursor: pointer;
+    list-style: none;
+    font-size: 0.88em;
+  }
+  .week summary::-webkit-details-marker {
+    display: none;
+  }
+  .week-name {
+    font-weight: 700;
+    color: var(--raisin);
+  }
+  .week-total,
+  .week-gap {
     font-variant-numeric: tabular-nums;
     font-weight: 600;
   }
@@ -691,142 +811,110 @@ const shortDay = (label: string) => label.replace(/\/\d{4}$/, '');
   }
   .week-gap {
     text-align: right;
-    font-variant-numeric: tabular-nums;
-    font-weight: 600;
   }
-  .badge {
-    font-size: 0.68em;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
-    color: #1e2952;
-    background: var(--sunglow);
-    border-radius: 9999px;
-    padding: 2px 8px;
+  .history-days {
+    list-style: none;
+    margin: 0;
+    padding: 0 16px 8px;
   }
-  table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 0.84em;
-  }
-  th {
-    text-align: left;
-    font-size: 0.78em;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    opacity: 0.6;
-    padding: 6px 16px;
-    border-top: 1px solid var(--glass-soft-border);
-  }
-  td {
-    padding: 8px 16px;
+  .history-days li {
+    display: grid;
+    grid-template-columns: 8em 1fr auto 5.5em;
+    gap: 14px;
+    align-items: baseline;
+    padding: 7px 0;
     border-top: 1px dashed var(--glass-soft-border);
-    vertical-align: top;
-  }
-  .num {
-    text-align: right;
+    font-size: 0.82em;
     font-variant-numeric: tabular-nums;
-    white-space: nowrap;
   }
-  .strong {
-    font-weight: 700;
-    color: var(--raisin);
-  }
-  .day {
+  .hd-day {
     font-weight: 600;
     text-transform: capitalize;
-    white-space: nowrap;
   }
-  .times span {
-    display: block;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
+  .hd-times {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 14px;
+    opacity: 0.75;
   }
-  .times.inline {
-    display: none;
-    margin-top: 2px;
-    font-weight: 500;
-    opacity: 0.7;
-    text-transform: none;
-  }
-  .muted {
-    opacity: 0.5;
-  }
-  tr.today td {
-    background: color-mix(in srgb, var(--sunglow) 12%, transparent);
-  }
-
-  .warn {
-    margin-bottom: 14px;
-    padding: 10px 14px;
-    border-radius: 10px;
-    border: 1px solid rgba(214, 69, 69, 0.4);
-    border-left: 3px solid #d64545;
-    background: rgba(214, 69, 69, 0.08);
-    font-size: 0.85em;
-  }
-  .warn b {
-    color: #d64545;
-  }
-  .warn p {
-    margin: 4px 0 0;
-    line-height: 1.5;
+  .hd-gap {
+    text-align: right;
   }
 
   .empty {
-    text-align: center;
     color: var(--cyan);
-    font-size: 0.88em;
-    opacity: 0.7;
-    padding: 12px 0;
+    font-size: 0.86em;
+    opacity: 0.8;
     margin: 0;
   }
-
+  .footnote {
+    margin: 4px 0 0;
+    text-align: center;
+    font-size: 0.72em;
+    opacity: 0.55;
+  }
   .pro-error {
     margin: 0 auto 16px;
-    max-width: 1100px;
+    max-width: 1000px;
     color: #d64545;
     font-size: 0.88em;
     font-weight: 600;
     text-align: center;
   }
 
-  @media (max-width: 860px) {
-    .pro-grid {
+  @media (max-width: 760px) {
+    .tiles {
       grid-template-columns: minmax(0, 1fr);
     }
+    .week-body {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 18px;
+    }
+    .now {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .leave {
+      flex-direction: row;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.8em;
+    }
+    .history-days li {
+      grid-template-columns: 1fr auto 4.5em;
+    }
+    .hd-times {
+      grid-column: 1 / -1;
+      grid-row: 2;
+    }
   }
-  @media (max-width: 600px) {
-    .opt,
-    .wide {
-      display: none;
+  /* Téléphone : chaque chiffre sur une ligne (titre à gauche, valeur à droite), le reste dessous */
+  @media (max-width: 560px) {
+    .tiles {
+      gap: 10px;
     }
-    .times.inline {
-      display: block;
-    }
-    .week-name {
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-    th,
-    td {
-      padding-left: 10px;
-      padding-right: 10px;
-    }
-    .week summary {
+    .tile {
       grid-template-columns: 1fr auto;
+      align-items: center;
+      gap: 6px 12px;
+      padding: 14px 18px;
     }
-    .week-gap {
-      display: none;
+    .tile > :not(.tile-title):not(.tile-value) {
+      grid-column: 1 / -1;
+    }
+    .tile-value {
+      font-size: 1.35em;
+      text-align: right;
     }
   }
   @media (max-width: 480px) {
     .pro-page {
       padding: 12px;
     }
-    .big b {
-      font-size: 1.9em;
+    .week summary {
+      grid-template-columns: 1fr auto;
+    }
+    .week-gap {
+      display: none;
     }
   }
 </style>
