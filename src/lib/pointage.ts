@@ -31,11 +31,24 @@ interface Raw {
   erreur?: string;
 }
 
+/** Une présence : une ligne de l'onglet Pointages */
+export interface Period {
+  arrival: Date;
+  departure: Date | null;
+  presence: number; // minutes
+  pause: number;
+  work: number;
+}
+
 export interface Day {
-  label: string;
+  label: string; // « vendredi 04/12/2026 »
+  key: string; // « 2026-12-04 »
   worked: number; // minutes
   expected: number;
   gap: number;
+  periods: Period[];
+  /** Jour en cours (présence possible, écart provisoire) */
+  isToday: boolean;
 }
 
 export interface Week {
@@ -43,6 +56,11 @@ export interface Week {
   worked: number;
   expected: number;
   gap: number;
+}
+
+export interface JournalWeek extends Week {
+  current: boolean;
+  days: Day[];
 }
 
 export interface Pointage {
@@ -64,6 +82,21 @@ export interface Pointage {
   rules: { threshold: number; pause: number };
   /** Écart cumulé des semaines terminées (minutes) */
   balance: number;
+  /** Heures en plus (ou en moins) : jours terminés seulement, aujourd'hui exclu */
+  overtime: {
+    total: number;
+    week: number;
+    month: number;
+    /** Moyenne de travail par jour pointé terminé */
+    average: number;
+    longest: Day | null;
+    daysOver: number;
+    daysCounted: number;
+  };
+  /** Les jours ouvrés de la semaine en cours, du lundi au vendredi (null : pas encore de ligne) */
+  weekDays: { key: string; short: string; day: Day | null; future: boolean }[];
+  /** Tout l'historique, semaine par semaine, la plus récente d'abord */
+  journal: JournalWeek[];
   days: Day[];
   /** Pointages d'un jour passé restés sans départ : à corriger dans la feuille */
   missingDepartures: Date[];
@@ -85,6 +118,21 @@ export function parseDuration(text: string | undefined): number {
 function parseFrenchDate(text: string | undefined) {
   const m = /(\d{2})\/(\d{2})\/(\d{4})/.exec(text ?? '');
   return m ? { y: Number(m[3]), m: Number(m[2]), d: Number(m[1]) } : null;
+}
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/** « 30/11/2026 » → « 2026-11-30 » */
+const keyOf = (label: string) => {
+  const d = parseFrenchDate(label);
+  return d ? `${d.y}-${pad(d.m)}-${pad(d.d)}` : '';
+};
+
+/** « 2026-11-30 » + n jours */
+function addDays(key: string, n: number): string {
+  const [y, m, d] = key.split('-').map(Number);
+  const at = new Date(Date.UTC(y, m - 1, d + n));
+  return `${at.getUTCFullYear()}-${pad(at.getUTCMonth() + 1)}-${pad(at.getUTCDate())}`;
 }
 
 /** Date du jour à Paris, en « AAAA-MM-JJ » */
@@ -159,9 +207,15 @@ export async function readPointage(now = new Date()): Promise<Pointage | null> {
   const expectedPerDay = positive(raw.parametres?.heuresParJour, 8) * 60;
 
   const today = parisDay(now);
-  const periods = raw.pointages.lignes
-    .map((r) => ({ arrival: parseParisDateTime(r[0]), departure: parseParisDateTime(r[1]) }))
-    .filter((p): p is { arrival: Date; departure: Date | null } => p.arrival !== null);
+  const periods: Period[] = raw.pointages.lignes
+    .map((r) => ({
+      arrival: parseParisDateTime(r[0]),
+      departure: parseParisDateTime(r[1]),
+      presence: parseDuration(r[2]),
+      pause: parseDuration(r[3]),
+      work: parseDuration(r[4]),
+    }))
+    .filter((p): p is Period => p.arrival !== null);
   const firstDay = periods.length ? periods.reduce((a, p) => (p.arrival < a ? p.arrival : a), periods[0].arrival) : null;
   const start = firstDay ? parseFrenchDate(new Intl.DateTimeFormat('fr-FR', { timeZone: PARIS }).format(firstDay)) : null;
 
@@ -207,12 +261,80 @@ export async function readPointage(now = new Date()): Promise<Pointage | null> {
   const week = current ? { ...current, worked: current.worked + openWorked, gap: current.gap + openWorked } : null;
   const balance = weeks.filter((w) => w.start !== mondayLabel).reduce((sum, w) => sum + w.gap, 0);
 
-  const days: Day[] = parJour.slice(1, 15).filter((r) => r[0]).map((r) => ({
-    label: r[0],
-    worked: parseDuration(r[1]),
-    expected: parseDuration(r[2]),
-    gap: parseDuration(r[3]),
-  }));
+  // Tous les jours de « Par jour », avec leurs présences, du plus récent au plus ancien
+  const allDays: Day[] = parJour
+    .slice(1)
+    .map((r) => {
+      const d = parseFrenchDate(r[0]);
+      if (!d) return null;
+      const key = `${d.y}-${pad(d.m)}-${pad(d.d)}`;
+      const isToday = key === today;
+      const worked = parseDuration(r[1]) + (isToday ? openWorked : 0);
+      const expected = parseDuration(r[2]);
+      return {
+        label: r[0],
+        key,
+        worked,
+        expected,
+        gap: isToday ? worked - expected : parseDuration(r[3]),
+        periods: periods.filter((p) => parisDay(p.arrival) === key).sort((a, b) => +a.arrival - +b.arrival),
+        isToday,
+      };
+    })
+    .filter((d): d is Day => d !== null)
+    .sort((a, b) => b.key.localeCompare(a.key));
+  // Présence ouverte aujourd'hui sans ligne « Par jour » encore : jour ajouté à la main
+  if (open && !allDays.some((d) => d.isToday)) {
+    allDays.unshift({
+      label: new Intl.DateTimeFormat('fr-FR', { timeZone: PARIS, weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' }).format(now),
+      key: today,
+      worked,
+      expected,
+      gap: worked - expected,
+      periods: todays,
+      isToday: true,
+    });
+  }
+  const days = allDays.slice(0, 14);
+
+  // Journal : semaines de « Par semaine » (la courante ajustée), et leurs jours
+  const journal: JournalWeek[] = weeks
+    .map((w) => {
+      const wk = parseFrenchDate(w.start);
+      const startKey = wk ? `${wk.y}-${pad(wk.m)}-${pad(wk.d)}` : '';
+      const endKey = wk ? addDays(startKey, 7) : '';
+      const isCurrent = w.start === mondayLabel;
+      return {
+        ...(isCurrent && week ? week : w),
+        current: isCurrent,
+        days: allDays.filter((d) => d.key >= startKey && d.key < endKey),
+      };
+    })
+    .sort((a, b) => keyOf(b.start).localeCompare(keyOf(a.start)));
+
+  // Heures en plus : semaines terminées (écart de la feuille, jours non pointés compris), puis jours
+  // terminés de la semaine en cours. Aujourd'hui n'y entre qu'une fois passé.
+  const finished = allDays.filter((d) => d.key < today);
+  const weekStartKey = keyOf(mondayLabel);
+  const weekGap = finished.filter((d) => d.key >= weekStartKey).reduce((sum, d) => sum + d.gap, 0);
+  const monthKey = today.slice(0, 7);
+  const month = finished.filter((d) => d.key.startsWith(monthKey)).reduce((sum, d) => sum + d.gap, 0);
+  const counted = finished.filter((d) => d.worked > 0);
+  const overtime = {
+    total: balance + weekGap,
+    week: weekGap,
+    month,
+    average: counted.length ? Math.round(counted.reduce((sum, d) => sum + d.worked, 0) / counted.length) : 0,
+    longest: counted.reduce<Day | null>((best, d) => (!best || d.worked > best.worked ? d : best), null),
+    daysOver: counted.filter((d) => d.gap > 0).length,
+    daysCounted: counted.length,
+  };
+
+  // Semaine en cours, du lundi au vendredi, pour le graphique
+  const weekDays = ['lun.', 'mar.', 'mer.', 'jeu.', 'ven.'].map((short, i) => {
+    const key = addDays(weekStartKey, i);
+    return { key, short, day: allDays.find((d) => d.key === key) ?? null, future: key > today };
+  });
 
   const missingDepartures = periods.filter((p) => !p.departure && parisDay(p.arrival) !== today).map((p) => p.arrival);
 
@@ -230,6 +352,9 @@ export async function readPointage(now = new Date()): Promise<Pointage | null> {
     week,
     rules: { threshold: thresholdMin, pause: pauseMin },
     balance,
+    overtime,
+    weekDays,
+    journal,
     days,
     missingDepartures,
     leaveAcquired,
