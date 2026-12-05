@@ -78,12 +78,12 @@ Les variables côté serveur sont toutes déclarées dans `astro.config.mjs` (`e
 
 Les pages privées partagent une navigation (`src/components/routine/RoutineNav.astro`) : Aujourd'hui (`/routine`), Pro (`/routine/pro`), Sécurité (`/routine/sessions`).
 
-La page Pro lit la feuille Google « Pointage Urbanloop » (`src/lib/pointage.ts`), alimentée par les automatisations Raccourcis de l'iPhone via un script Google (Apps Script) publié en application web. Le site appelle ce script avec `?t=READ&k=<clé de lecture>` : une clé distincte de celle des pointages (onglet Réglages, ligne 7), qui permet de lire mais pas de pointer. Le script renvoie en JSON les onglets Par jour, Par semaine, Jours non travaillés, Réglages et les horodatages des derniers pointages ; la feuille reste seule à calculer travail, pause et écarts, le site n'ajoute que la présence en cours (et l'heure de départ pour faire la journée). Réponse gardée une minute en mémoire.
+La page Pro lit la feuille Google « Pointage Urbanloop » (`src/lib/pointage.ts`), alimentée par les automatisations Raccourcis de l'iPhone via un script Google (Apps Script) publié en application web. Le site appelle ce script avec `?lire=<clé de lecture>` : une clé distincte de celle des pointages (Réglages!B7), qui permet de lire mais pas de pointer. Le script renvoie en JSON les onglets Pointages, Par jour et Par semaine (`{ colonnes, lignes }`, valeurs affichées) et les paramètres (seuil, pause, heures par jour). La feuille reste seule à calculer travail, pause et écarts ; le site n'ajoute que la présence en cours et l'heure de départ pour faire la journée. Réponse gardée une minute en mémoire.
 
 | Variable | Rôle |
 |----------|------|
 | `POINTAGE_URL` | l'adresse `/exec` du script Google |
-| `POINTAGE_READ_KEY` | la clé de lecture (Réglages, cellule B7) |
+| `POINTAGE_READ_KEY` | la clé de lecture (Réglages!B7) |
 
 Sans elles, la page explique quoi configurer ; script injoignable ou clé refusée : message d'erreur, rien d'autre ne casse.
 

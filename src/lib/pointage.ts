@@ -2,8 +2,10 @@
  *
  * Les pointages arrivent de l'iPhone (automatisations Raccourcis d'arrivée et de départ) dans la
  * feuille, par un script Google (Apps Script) publié en application web. Ce même script répond aux
- * lectures du site : `?t=READ&k=<clé de lecture>`, une clé distincte de celle des pointages
- * (Réglages, ligne 7), qui ne permet pas de pointer. La feuille reste la seule source des calculs
+ * lectures : `?lire=<clé de lecture>`, une clé distincte de celle des pointages (Réglages!B7), qui
+ * ne permet pas de pointer. Réponse : `{ pointages, parJour, parSemaine }` (chacun `{ colonnes,
+ * lignes }`, valeurs affichées de l'onglet) et `parametres` (seuil, pause, heures par jour), ou
+ * `{ erreur }`. La feuille reste la seule source des calculs
  * (temps de travail, pause, attendu, écarts) : le site affiche ses totaux tels quels, et n'ajoute
  * que le temps de la présence en cours.
  *
@@ -14,14 +16,19 @@ const TIMEOUT_MS = 8000;
 const CACHE_MS = 60 * 1000;
 const PARIS = 'Europe/Paris';
 
-/** Réponse du script : valeurs affichées des onglets, et horodatages bruts des pointages récents. */
+/** Un onglet tel que le renvoie le script : en-têtes, puis lignes non vides (valeurs affichées). */
+interface Tab {
+  colonnes: string[];
+  lignes: string[][];
+}
+
+/** Réponse du script (lecture) */
 interface Raw {
-  brut: [string | null, string | null][];
-  parJour: string[][];
-  parSemaine: string[][];
-  nonTravailles: string[][];
-  reglages: string[][];
-  maintenant: string;
+  pointages: Tab;
+  parJour: Tab;
+  parSemaine: Tab;
+  parametres?: { seuilHeures?: number; pauseMinutes?: number; heuresParJour?: number };
+  erreur?: string;
 }
 
 export interface Day {
@@ -60,10 +67,9 @@ export interface Pointage {
   days: Day[];
   /** Pointages d'un jour passé restés sans départ : à corriger dans la feuille */
   missingDepartures: Date[];
-  upcomingOff: { date: string; reason: string }[];
-  /** Jours de congés acquis depuis le début du contrat (2,08 jours ouvrés par mois) */
+  /** Jours de congés acquis depuis le premier pointage (2,08 jours ouvrés par mois) */
   leaveAcquired: number;
-  contractStart: Date | null;
+  firstDay: Date | null;
   fetchedAt: Date;
 }
 
@@ -86,11 +92,33 @@ export function parisDay(date: Date): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: PARIS, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
 }
 
-const setting = (raw: Raw, label: RegExp, fallback: number) => {
-  const row = raw.reglages.find((r) => label.test(r[0] ?? ''));
-  const value = Number(String(row?.[1] ?? '').replace(',', '.'));
-  return Number.isFinite(value) && value > 0 ? value : fallback;
-};
+const positive = (value: number | undefined, fallback: number) =>
+  typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback;
+
+/** Décalage de Paris par rapport à UTC à un instant donné (minutes : 60 l'hiver, 120 l'été) */
+function parisOffset(at: Date): number {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-GB', {
+      timeZone: PARIS, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+    }).formatToParts(at).map((p) => [p.type, p.value]),
+  );
+  const asUtc = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute);
+  return Math.round((asUtc - Math.floor(at.getTime() / 60000) * 60000) / 60000);
+}
+
+/** « 01/12/2026 08:30 » (heure de Paris, affichage de la feuille) → Date ; vide → null */
+export function parseParisDateTime(text: string | undefined): Date | null {
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})\s+(\d{1,2}):(\d{2})/.exec((text ?? '').trim());
+  if (!m) return null;
+  const guess = Date.UTC(+m[3], +m[2] - 1, +m[1], +m[4], +m[5]);
+  // Deux passes : le décalage dépend de l'instant (changement d'heure)
+  let at = guess - parisOffset(new Date(guess)) * 60000;
+  at = guess - parisOffset(new Date(at)) * 60000;
+  return new Date(at);
+}
+
+/** Onglet → [en-têtes, ...lignes], vide si absent */
+const rows = (tab: Tab | undefined): string[][] => (tab ? [tab.colonnes ?? [], ...(tab.lignes ?? [])] : []);
 
 export const pointageConfigured = () => Boolean(POINTAGE_URL && POINTAGE_READ_KEY);
 
@@ -99,8 +127,7 @@ let cache: { at: number; raw: Raw } | null = null;
 async function fetchRaw(): Promise<Raw> {
   if (cache && Date.now() - cache.at < CACHE_MS) return cache.raw;
   const url = new URL(POINTAGE_URL!);
-  url.searchParams.set('t', 'READ');
-  url.searchParams.set('k', POINTAGE_READ_KEY!);
+  url.searchParams.set('lire', POINTAGE_READ_KEY!);
   // Le script répond par une redirection vers googleusercontent.com, que fetch suit
   const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS), redirect: 'follow' });
   const text = await res.text();
@@ -109,10 +136,11 @@ async function fetchRaw(): Promise<Raw> {
   try {
     raw = JSON.parse(text);
   } catch {
-    // « clé invalide », ou page d'erreur Google
+    // Page d'erreur Google (script non déployé, accès restreint…)
     throw new Error(`script Google : réponse inattendue (${text.slice(0, 60)})`);
   }
-  if (!Array.isArray(raw.brut) || !Array.isArray(raw.parJour)) throw new Error('script Google : format inattendu');
+  if (raw.erreur) throw new Error(`script Google : ${raw.erreur}`);
+  if (!Array.isArray(raw.pointages?.lignes) || !Array.isArray(raw.parJour?.lignes)) throw new Error('script Google : format inattendu');
   cache = { at: Date.now(), raw };
   return raw;
 }
@@ -121,29 +149,29 @@ async function fetchRaw(): Promise<Raw> {
 export async function readPointage(now = new Date()): Promise<Pointage | null> {
   if (!pointageConfigured()) return null;
   const raw = await fetchRaw();
+  const fetchedAt = cache?.at ? new Date(cache.at) : now;
+  const parJour = rows(raw.parJour);
+  const parSemaine = rows(raw.parSemaine);
 
-  const thresholdMin = setting(raw, /^Seuil/i, 6) * 60;
-  const pauseMin = setting(raw, /^Pause/i, 45);
-  const expectedPerDay = setting(raw, /^Heures attendues/i, 8) * 60;
-  const startRow = raw.reglages.find((r) => /^Début du contrat/i.test(r[0] ?? ''));
-  const start = parseFrenchDate(startRow?.[1]);
-  const contractStart = start ? new Date(Date.UTC(start.y, start.m - 1, start.d)) : null;
+  // Règle de la feuille : sur une présence (une ligne de Pointages) de plus de `seuil`, la pause est déduite
+  const thresholdMin = positive(raw.parametres?.seuilHeures, 6) * 60;
+  const pauseMin = positive(raw.parametres?.pauseMinutes, 45);
+  const expectedPerDay = positive(raw.parametres?.heuresParJour, 8) * 60;
 
   const today = parisDay(now);
-  const periods = raw.brut
-    .filter((p) => p[0])
-    .map(([a, b]) => ({ arrival: new Date(a!), departure: b ? new Date(b) : null }));
+  const periods = raw.pointages.lignes
+    .map((r) => ({ arrival: parseParisDateTime(r[0]), departure: parseParisDateTime(r[1]) }))
+    .filter((p): p is { arrival: Date; departure: Date | null } => p.arrival !== null);
+  const firstDay = periods.length ? periods.reduce((a, p) => (p.arrival < a ? p.arrival : a), periods[0].arrival) : null;
+  const start = firstDay ? parseFrenchDate(new Intl.DateTimeFormat('fr-FR', { timeZone: PARIS }).format(firstDay)) : null;
 
-  // Jours ouvrés : un jour listé dans « Jours non travaillés » n'attend rien
-  const offDays = new Set(
-    raw.nonTravailles.slice(1).map((r) => parseFrenchDate(r[0])).filter(Boolean).map((d) => `${d!.y}-${String(d!.m).padStart(2, '0')}-${String(d!.d).padStart(2, '0')}`),
-  );
+  // Jour ouvré : du lundi au vendredi (la ligne « Par jour » du jour, quand elle existe, fait foi)
   const weekday = new Intl.DateTimeFormat('en-GB', { timeZone: PARIS, weekday: 'short' }).format(now);
-  const isWorkday = !['Sat', 'Sun'].includes(weekday) && !offDays.has(today);
+  const isWorkday = !['Sat', 'Sun'].includes(weekday);
 
   // Aujourd'hui : travail des périodes terminées (valeurs de la feuille) + présence en cours
   const [dd, mm, yyyy] = [today.slice(8, 10), today.slice(5, 7), today.slice(0, 4)];
-  const todayRow = raw.parJour.slice(1).find((r) => (r[0] ?? '').includes(`${dd}/${mm}/${yyyy}`));
+  const todayRow = parJour.slice(1).find((r) => (r[0] ?? '').includes(`${dd}/${mm}/${yyyy}`));
   const closedWorked = parseDuration(todayRow?.[1]);
   const todays = periods.filter((p) => parisDay(p.arrival) === today);
   const open = todays.find((p) => !p.departure) ?? null;
@@ -164,7 +192,7 @@ export async function readPointage(now = new Date()): Promise<Pointage | null> {
   }
 
   // Semaine en cours (lundi, heure de Paris) et solde des semaines terminées
-  const weeks: Week[] = raw.parSemaine.slice(1).filter((r) => r[0]).map((r) => ({
+  const weeks: Week[] = parSemaine.slice(1).filter((r) => r[0]).map((r) => ({
     start: r[0],
     worked: parseDuration(r[1]),
     expected: parseDuration(r[2]),
@@ -179,7 +207,7 @@ export async function readPointage(now = new Date()): Promise<Pointage | null> {
   const week = current ? { ...current, worked: current.worked + openWorked, gap: current.gap + openWorked } : null;
   const balance = weeks.filter((w) => w.start !== mondayLabel).reduce((sum, w) => sum + w.gap, 0);
 
-  const days: Day[] = raw.parJour.slice(1, 15).filter((r) => r[0]).map((r) => ({
+  const days: Day[] = parJour.slice(1, 15).filter((r) => r[0]).map((r) => ({
     label: r[0],
     worked: parseDuration(r[1]),
     expected: parseDuration(r[2]),
@@ -188,14 +216,7 @@ export async function readPointage(now = new Date()): Promise<Pointage | null> {
 
   const missingDepartures = periods.filter((p) => !p.departure && parisDay(p.arrival) !== today).map((p) => p.arrival);
 
-  const upcomingOff = raw.nonTravailles
-    .slice(1)
-    .map((r) => ({ date: r[0], reason: r[1] ?? '', key: parseFrenchDate(r[0]) }))
-    .filter((r) => r.key && `${r.key.y}-${String(r.key.m).padStart(2, '0')}-${String(r.key.d).padStart(2, '0')}` >= today)
-    .slice(0, 4)
-    .map(({ date, reason }) => ({ date, reason }));
-
-  // Congés : 2,08 jours ouvrés par mois complet depuis le début du contrat (25 jours par an)
+  // Congés : 2,08 jours ouvrés par mois complet depuis le premier pointage (25 jours par an)
   let leaveAcquired = 0;
   if (start) {
     const [y, m, d] = today.split('-').map(Number);
@@ -211,10 +232,9 @@ export async function readPointage(now = new Date()): Promise<Pointage | null> {
     balance,
     days,
     missingDepartures,
-    upcomingOff,
     leaveAcquired,
-    contractStart,
-    fetchedAt: new Date(raw.maintenant),
+    firstDay,
+    fetchedAt,
   };
 }
 

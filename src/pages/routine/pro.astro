@@ -1,8 +1,8 @@
 ---
 /* Espace Pro de /routine : le temps de travail chez Urbanloop, lu dans la feuille « Pointage
  * Urbanloop » (lib/pointage.ts). Aujourd'hui (arrivée, temps travaillé, heure de départ pour faire la
- * journée), la semaine, le solde des semaines terminées, les derniers jours, les départs oubliés, les
- * jours non travaillés à venir et les congés acquis. Page privée (middleware, et contrôle ici). */
+ * journée), la semaine, le solde des semaines terminées, les derniers jours, les départs oubliés et
+ * les congés acquis. Page privée (middleware, et contrôle ici). */
 export const prerender = false;
 
 import Base from '../../layouts/Base.astro';
@@ -201,27 +201,13 @@ const leave = data ? Math.floor(data.leaveAcquired * 10) / 10 : 0;
                 <span>Congés acquis</span>
                 <b>{leave.toLocaleString('fr-FR')} j</b>
               </li>
-              {data.contractStart && (
+              {data.firstDay && (
                 <li>
-                  <span>Début du contrat</span>
-                  <b>{data.contractStart.toLocaleDateString('fr-FR', { timeZone: 'UTC' })}</b>
+                  <span>Premier pointage</span>
+                  <b>{data.firstDay.toLocaleDateString('fr-FR', { timeZone: PARIS })}</b>
                 </li>
               )}
             </ul>
-
-            <h3 class="sub">Jours non travaillés à venir</h3>
-            {data.upcomingOff.length > 0 ? (
-              <ul class="rows">
-                {data.upcomingOff.map((o) => (
-                  <li class="row">
-                    <span class="row-label">{o.date}</span>
-                    <span class="row-reason">{o.reason}</span>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p class="empty">Rien de prévu.</p>
-            )}
 
             <p class="section-hint small">Feuille lue à {hour.format(data.fetchedAt)} (mise en cache une minute).</p>
           </section>
@@ -451,21 +437,6 @@ const leave = data ? Math.floor(data.leaveAcquired * 10) / 10 : 0;
     text-align: right;
     font-weight: 600;
   }
-  .row-reason {
-    grid-column: span 2;
-    text-align: right;
-    opacity: 0.7;
-  }
-
-  .sub {
-    margin: 18px 0 10px;
-    font-size: 0.78em;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--cyan);
-  }
-
   .warn {
     margin-bottom: 14px;
     padding: 10px 14px;
