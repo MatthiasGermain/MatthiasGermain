@@ -1,0 +1,492 @@
+---
+/* Espace Pro de /routine : le temps de travail chez Urbanloop, lu dans la feuille « Pointage
+ * Urbanloop » (lib/pointage.ts). Aujourd'hui (arrivée, temps travaillé, heure de départ pour faire la
+ * journée), la semaine, le solde des semaines terminées, les derniers jours, les départs oubliés et
+ * les congés acquis. Page privée (middleware, et contrôle ici). */
+export const prerender = false;
+
+import Base from '../../layouts/Base.astro';
+import RoutineNav from '../../components/routine/RoutineNav.astro';
+import '../../styles/routine-theme.css';
+import { currentSession } from '../../lib/routine-auth';
+import { formatMinutes, readPointage, type Pointage } from '../../lib/pointage';
+
+const me = await currentSession(Astro.cookies);
+if (!me) return Astro.redirect('/routine', 303);
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+
+let data: Pointage | null = null;
+let error = false;
+try {
+  data = await readPointage();
+} catch (err) {
+  console.error('Routine : pointage illisible,', err instanceof Error ? err.message : err);
+  error = true;
+}
+
+const PARIS = 'Europe/Paris';
+const hour = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit', timeZone: PARIS });
+const dayHour = new Intl.DateTimeFormat('fr-FR', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: PARIS });
+const todayLabel = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: PARIS }).format(new Date());
+
+const pct = (part: number, whole: number) => (whole > 0 ? Math.max(0, Math.min(100, (part / whole) * 100)) : 0);
+const gapClass = (gap: number) => (gap > 0 ? 'plus' : gap < 0 ? 'minus' : '');
+const t = data?.today;
+const week = data?.week;
+const leave = data ? Math.floor(data.leaveAcquired * 10) / 10 : 0;
+---
+
+<Base lang="fr" title="Pro - Routine" description="Temps de travail." favicon="/favicon-routine.svg">
+  <Fragment slot="head">
+    <meta name="robots" content="noindex, nofollow" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+  </Fragment>
+
+  <div class="grainient-bg" id="grainientBg" aria-hidden="true"></div>
+
+  <div class="pro-page routine-theme">
+    <button class="theme-toggle-btn" id="themeToggleBtn" title="Changer le thème">&#9790;</button>
+    <RoutineNav current="pro" />
+
+    <h1>Côté <span>pro</span></h1>
+
+    {
+      !data && !error && (
+        <section class="card notice">
+          <h2 class="section-title">Pointage non relié</h2>
+          <p class="section-hint">
+            Ajoutez POINTAGE_URL (adresse /exec du script Google) et POINTAGE_READ_KEY (clé de lecture, onglet
+            Réglages de la feuille) dans les variables d'environnement de Vercel, puis redéployez.
+          </p>
+        </section>
+      )
+    }
+    {
+      error && (
+        <p class="pro-error" role="alert">
+          Feuille de pointage injoignable pour l'instant (script Google en panne, clé de lecture refusée, ou
+          script pas encore redéployé avec la lecture).
+        </p>
+      )
+    }
+
+    {
+      data && t && (
+        <div class="pro-grid">
+          <section class="card today">
+            <header class="section-header">
+              <h2 class="section-title">Aujourd'hui</h2>
+              <span class="section-count">{todayLabel}</span>
+            </header>
+
+            <div
+              class="big"
+              data-live={t.openSince?.toISOString()}
+              data-closed={t.closedWorked}
+              data-expected={t.expected}
+              data-threshold={data.rules.threshold}
+              data-pause={data.rules.pause}
+            >
+              <b data-worked>{formatMinutes(t.worked)}</b>
+              {t.expected > 0 && <span> sur {formatMinutes(t.expected)}</span>}
+            </div>
+            {t.expected > 0 && (
+              <div class="bar" aria-hidden="true">
+                <i data-bar style={`width:${pct(t.worked, t.expected)}%`} />
+              </div>
+            )}
+
+            <ul class="facts">
+              {t.arrivedAt ? (
+                <li>
+                  <span>Arrivée</span>
+                  <b>{hour.format(t.arrivedAt)}</b>
+                </li>
+              ) : (
+                <li>
+                  <span>{t.expected > 0 ? 'Pas encore pointé' : 'Jour non travaillé'}</span>
+                </li>
+              )}
+              {t.openSince && (
+                <li>
+                  <span class="live-dot">En poste depuis</span>
+                  <b>{hour.format(t.openSince)}</b>
+                </li>
+              )}
+              {t.leaveAt && (
+                <li class="leave">
+                  <span>Départ pour faire la journée</span>
+                  <b>{hour.format(t.leaveAt)}</b>
+                </li>
+              )}
+              {t.arrivedAt && !t.openSince && t.expected > 0 && (
+                <li>
+                  <span>Écart du jour</span>
+                  <b class={gapClass(t.worked - t.expected)}>{formatMinutes(t.worked - t.expected, true)}</b>
+                </li>
+              )}
+            </ul>
+            <p class="section-hint small">
+              Pause de {data.rules.pause} min déduite au-delà de {formatMinutes(data.rules.threshold)} de présence.
+            </p>
+          </section>
+
+          <section class="card">
+            <header class="section-header">
+              <h2 class="section-title">Semaine</h2>
+              {week && <span class="section-count">du {week.start.slice(0, 5)}</span>}
+            </header>
+            {week ? (
+              <>
+                <div class="big">
+                  <b>{formatMinutes(week.worked)}</b>
+                  <span> sur {formatMinutes(week.expected)}</span>
+                </div>
+                <div class="bar" aria-hidden="true">
+                  <i style={`width:${pct(week.worked, week.expected)}%`} />
+                </div>
+                <ul class="facts">
+                  <li>
+                    <span>Reste à faire</span>
+                    <b>{formatMinutes(Math.max(0, week.expected - week.worked))}</b>
+                  </li>
+                  <li>
+                    <span>Solde des semaines passées</span>
+                    <b class={gapClass(data.balance)}>{formatMinutes(data.balance, true)}</b>
+                  </li>
+                </ul>
+              </>
+            ) : (
+              <p class="empty">Aucun pointage cette semaine.</p>
+            )}
+          </section>
+
+          <section class="card">
+            <header class="section-header">
+              <h2 class="section-title">Derniers jours</h2>
+              <span class="section-count">{data.days.length}</span>
+            </header>
+            <ul class="rows">
+              {data.days.map((d) => (
+                <li class="row">
+                  <span class="row-label">{d.label}</span>
+                  <span class="row-value">{formatMinutes(d.worked)}</span>
+                  <span class:list={['row-gap', gapClass(d.gap)]}>{formatMinutes(d.gap, true)}</span>
+                </li>
+              ))}
+            </ul>
+            {data.days.length === 0 && <p class="empty">Aucun jour pointé pour l'instant.</p>}
+          </section>
+
+          <section class="card">
+            <header class="section-header">
+              <h2 class="section-title">À savoir</h2>
+            </header>
+
+            {data.missingDepartures.length > 0 && (
+              <div class="warn" role="alert">
+                <b>Départ oublié</b>
+                <p>
+                  {data.missingDepartures.map((d) => dayHour.format(d)).join(', ')} : à compléter dans l'onglet Pointages
+                  (colonne Départ).
+                </p>
+              </div>
+            )}
+
+            <ul class="facts">
+              <li>
+                <span>Congés acquis</span>
+                <b>{leave.toLocaleString('fr-FR')} j</b>
+              </li>
+              {data.firstDay && (
+                <li>
+                  <span>Premier pointage</span>
+                  <b>{data.firstDay.toLocaleDateString('fr-FR', { timeZone: PARIS })}</b>
+                </li>
+              )}
+            </ul>
+
+            <p class="section-hint small">Feuille lue à {hour.format(data.fetchedAt)} (mise en cache une minute).</p>
+          </section>
+        </div>
+      )
+    }
+  </div>
+</Base>
+
+<script>
+  import { startRoutineTheme } from '../../lib/routine-theme';
+
+  startRoutineTheme();
+
+  // Présence en cours : le temps travaillé avance chaque minute, sans recharger la page
+  const live = document.querySelector<HTMLElement>('[data-live]');
+  if (live?.dataset.live) {
+    const since = new Date(live.dataset.live).getTime();
+    const closed = Number(live.dataset.closed);
+    const expected = Number(live.dataset.expected);
+    const threshold = Number(live.dataset.threshold);
+    const pause = Number(live.dataset.pause);
+    const worked = live.querySelector<HTMLElement>('[data-worked]')!;
+    const bar = document.querySelector<HTMLElement>('[data-bar]');
+    const tick = () => {
+      const elapsed = Math.max(0, Math.round((Date.now() - since) / 60000));
+      const total = closed + (elapsed > threshold ? elapsed - pause : elapsed);
+      worked.textContent = `${Math.floor(total / 60)} h ${String(total % 60).padStart(2, '0')}`;
+      if (bar && expected > 0) bar.style.width = `${Math.min(100, (total / expected) * 100)}%`;
+    };
+    tick();
+    setInterval(tick, 30000);
+  }
+</script>
+
+<style>
+  :global(html) {
+    background: #f4f0ec;
+  }
+  :global(body) {
+    margin: 0;
+    background: transparent;
+  }
+
+  .pro-page {
+    position: relative;
+    z-index: 1;
+    min-height: 100vh;
+    box-sizing: border-box;
+    padding: 20px;
+  }
+
+  h1 {
+    text-align: center;
+    margin: 10px 0 28px;
+  }
+
+  .pro-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+    max-width: 1100px;
+    margin: 0 auto;
+    align-items: start;
+  }
+  .notice {
+    max-width: 640px;
+    margin: 0 auto;
+  }
+
+  .section-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    padding-bottom: 12px;
+    margin-bottom: 14px;
+    border-bottom: 1px solid var(--glass-soft-border);
+  }
+  .section-title {
+    margin: 0;
+    font-size: 0.9em;
+    font-weight: 700;
+    color: var(--raisin);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  .section-count {
+    font-size: 0.82em;
+    color: var(--cyan);
+    font-weight: 600;
+  }
+  .section-hint {
+    margin: 10px 0 0;
+    font-size: 0.85em;
+    line-height: 1.55;
+    opacity: 0.68;
+  }
+  .section-hint.small {
+    font-size: 0.74em;
+    margin-top: 16px;
+  }
+
+  .big {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .big b {
+    font-size: 2.3em;
+    font-weight: 800;
+    color: var(--raisin);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
+  }
+  .big span {
+    font-size: 0.95em;
+    opacity: 0.65;
+    font-weight: 500;
+  }
+
+  .bar {
+    height: 8px;
+    margin: 12px 0 16px;
+    border-radius: 9999px;
+    background: var(--glass-soft);
+    border: 1px solid var(--glass-soft-border);
+    overflow: hidden;
+  }
+  .bar i {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, var(--indigo), var(--sunglow));
+    transition: width 0.6s var(--ease-signature);
+  }
+
+  .facts {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 2px;
+  }
+  .facts li {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    padding: 7px 0;
+    font-size: 0.88em;
+    border-bottom: 1px dashed var(--glass-soft-border);
+  }
+  .facts li:last-child {
+    border-bottom: 0;
+  }
+  .facts span {
+    opacity: 0.75;
+  }
+  .facts b {
+    font-weight: 700;
+    color: var(--raisin);
+    font-variant-numeric: tabular-nums;
+  }
+  .facts .leave b {
+    background: var(--sunglow);
+    color: #1e2952;
+    border-radius: 9999px;
+    padding: 2px 10px;
+  }
+  .live-dot::before {
+    content: '';
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: 8px;
+    border-radius: 50%;
+    background: #3fb27f;
+    box-shadow: 0 0 0 3px rgba(63, 178, 127, 0.25);
+  }
+
+  .plus {
+    color: #2f9b6b !important;
+  }
+  .minus {
+    color: #d64545 !important;
+  }
+  :global([data-theme='dark']) .plus {
+    color: #6fdcaa !important;
+  }
+  :global([data-theme='dark']) .minus {
+    color: #ff8a8a !important;
+  }
+
+  .rows {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 6px;
+  }
+  .row {
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    align-items: center;
+    gap: 14px;
+    background: var(--glass-soft);
+    border: 1px solid var(--glass-soft-border);
+    border-radius: 10px;
+    padding: 8px 14px;
+    font-size: 0.86em;
+  }
+  .row-label {
+    font-weight: 600;
+    text-transform: capitalize;
+  }
+  .row-value {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    color: var(--raisin);
+  }
+  .row-gap {
+    font-variant-numeric: tabular-nums;
+    font-size: 0.9em;
+    min-width: 5.5em;
+    text-align: right;
+    font-weight: 600;
+  }
+  .warn {
+    margin-bottom: 14px;
+    padding: 10px 14px;
+    border-radius: 10px;
+    border: 1px solid rgba(214, 69, 69, 0.4);
+    border-left: 3px solid #d64545;
+    background: rgba(214, 69, 69, 0.08);
+    font-size: 0.85em;
+  }
+  .warn b {
+    color: #d64545;
+  }
+  .warn p {
+    margin: 4px 0 0;
+    line-height: 1.5;
+  }
+
+  .empty {
+    text-align: center;
+    color: var(--cyan);
+    font-size: 0.88em;
+    opacity: 0.7;
+    padding: 12px 0;
+    margin: 0;
+  }
+
+  .pro-error {
+    margin: 0 auto 16px;
+    max-width: 1100px;
+    color: #d64545;
+    font-size: 0.88em;
+    font-weight: 600;
+    text-align: center;
+  }
+
+  @media (max-width: 860px) {
+    .pro-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+  @media (max-width: 480px) {
+    .pro-page {
+      padding: 12px;
+    }
+    .big b {
+      font-size: 1.9em;
+    }
+    .row {
+      gap: 10px;
+      padding: 8px 10px;
+    }
+  }
+</style>

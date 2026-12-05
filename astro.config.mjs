@@ -59,6 +59,9 @@ export default defineConfig({
       STATION_COMMAND_PASSWORD: secret(),
       STATION_INGEST_TOKEN: secret(),
       STATION_DB_POSTGRES_URL: secret(),
+      // Pointage Urbanloop (lib/pointage.ts) : adresse /exec du script Google, et sa clé de lecture
+      POINTAGE_URL: secret(),
+      POINTAGE_READ_KEY: secret(),
     },
   },
   // Espaces entre éléments en ligne gardés comme en HTML (Astro 7 les retire par défaut, à la

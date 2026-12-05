@@ -6,6 +6,7 @@
 export const prerender = false;
 
 import Base from '../../layouts/Base.astro';
+import RoutineNav from '../../components/routine/RoutineNav.astro';
 import '../../styles/routine-theme.css';
 import { activeSessions, currentSession, passwordLoginEnabled, type Session } from '../../lib/routine-auth';
 import { listPasskeys, type Passkey } from '../../lib/routine-passkey';
@@ -41,12 +42,7 @@ const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 
 
   <div class="security-page routine-theme">
     <button class="theme-toggle-btn" id="themeToggleBtn" title="Changer le thème">&#9790;</button>
-    <div class="top-actions">
-      <a class="logout-btn" href="/routine">← Tableau de bord</a>
-      <form method="post" action="/routine/logout">
-        <button class="logout-btn" type="submit">Se déconnecter</button>
-      </form>
-    </div>
+    <RoutineNav current="security" />
 
     <h1>Accès et <span>sécurité</span></h1>
 
@@ -204,18 +200,6 @@ const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 
     box-sizing: border-box;
     padding: 20px;
     background: transparent;
-  }
-
-  .top-actions {
-    position: fixed;
-    right: 70px;
-    top: 20px;
-    z-index: 45;
-    display: flex;
-    gap: 8px;
-  }
-  .top-actions form {
-    margin: 0;
   }
 
   h1 {
@@ -401,19 +385,6 @@ const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 
   @media (max-width: 860px) {
     .security-grid {
       grid-template-columns: 1fr;
-    }
-  }
-  @media (max-width: 700px) {
-    /* Écran étroit : les boutons passent dans le flux, sur une ligne, à gauche du bouton de thème */
-    .top-actions {
-      position: static;
-      justify-content: flex-start;
-      margin: 0 52px 16px 0;
-    }
-    .top-actions .logout-btn {
-      height: 36px;
-      padding: 0 12px;
-      font-size: 12px;
     }
   }
   @media (max-width: 480px) {

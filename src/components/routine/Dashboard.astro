@@ -40,6 +40,7 @@ function sortUrl(key: string): string {
 // en cours : rien n'est masqué, seul l'ordre change.
 const sortedInProgress = prioritizeForDomain(sortTasks(inProgressTasks, sortKey), domain);
 const sortedTodo = prioritizeForDomain(sortTasks(todoTasks, sortKey), domain);
+import RoutineNav from './RoutineNav.astro';
 ---
 
 <Base lang="fr" title="Routine" description="Où j'en suis maintenant." favicon="/favicon-routine.svg">
@@ -55,10 +56,7 @@ const sortedTodo = prioritizeForDomain(sortTasks(todoTasks, sortKey), domain);
 
   <div class="routine-page routine-theme">
     <button class="theme-toggle-btn" id="themeToggleBtn" title="Changer le theme">&#9790;</button>
-    <form class="logout-form" method="post" action="/routine/logout">
-      <a class="logout-btn" href="/routine/sessions">Sécurité</a>
-      <button class="logout-btn" type="submit">Se déconnecter</button>
-    </form>
+    <RoutineNav current="today" />
 
     <h1>Où j'en <span>suis</span></h1>
 
@@ -886,21 +884,6 @@ const sortedTodo = prioritizeForDomain(sortTasks(todoTasks, sortKey), domain);
     .tasks-error {
       color: #e94560;
       font-size: 0.85em;
-    }
-
-    /* Theme toggle */
-    /* Déconnexion : même verre que le bouton de thème, juste à sa gauche */
-    .logout-form {
-      position: fixed;
-      right: 70px;
-      top: 20px;
-      z-index: 45;
-      display: flex;
-      gap: 8px;
-    }
-    /* Écran étroit : le bouton fixe recouvrirait le titre ; il passe dans le flux, au-dessus */
-    @media (max-width: 700px) {
-      .logout-form { position: static; display: flex; justify-content: center; margin-bottom: 12px; }
     }
 
     @media (max-width: 480px) {

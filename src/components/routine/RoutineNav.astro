@@ -1,0 +1,28 @@
+---
+/* Navigation des pages privées de /routine : les espaces (onglets) et la déconnexion, en haut à
+ * droite, à gauche du bouton de thème. Styles dans styles/routine-theme.css (.routine-nav). */
+interface Props {
+  current: 'today' | 'pro' | 'security';
+}
+const { current } = Astro.props;
+const tabs = [
+  { id: 'today', href: '/routine', label: "Aujourd'hui" },
+  { id: 'pro', href: '/routine/pro', label: 'Pro' },
+  { id: 'security', href: '/routine/sessions', label: 'Sécurité' },
+] as const;
+---
+
+<nav class="routine-nav" aria-label="Espaces">
+  <div class="routine-tabs">
+    {
+      tabs.map((t) => (
+        <a href={t.href} class:list={['routine-tab', { active: t.id === current }]} aria-current={t.id === current ? 'page' : undefined}>
+          {t.label}
+        </a>
+      ))
+    }
+  </div>
+  <form method="post" action="/routine/logout">
+    <button class="logout-btn" type="submit" title="Se déconnecter">Se déconnecter</button>
+  </form>
+</nav>

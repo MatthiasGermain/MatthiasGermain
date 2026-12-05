@@ -187,3 +187,76 @@
   border-style: dashed;
 }
 
+
+/* Navigation des pages privées (components/routine/RoutineNav.astro) : onglets en verre et
+   déconnexion, fixés à gauche du bouton de thème ; dans le flux sur écran étroit. */
+.routine-theme .routine-nav {
+  position: fixed;
+  right: 70px;
+  top: 20px;
+  z-index: 45;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.routine-theme .routine-nav form {
+  margin: 0;
+}
+.routine-theme .routine-tabs {
+  display: flex;
+  height: 40px;
+  box-sizing: border-box;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 20px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  box-shadow: 0 4px 16px rgba(30, 41, 82, 0.1);
+}
+.routine-theme .routine-tab {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 14px;
+  border-radius: 17px;
+  color: var(--raisin);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background 0.2s var(--ease-signature);
+}
+.routine-theme .routine-tab:hover {
+  background: var(--glass-soft);
+}
+.routine-theme .routine-tab.active {
+  background: var(--sunglow);
+  color: #1e2952;
+}
+/* Largeur moyenne : la navigation fixe toucherait le titre centré ; le titre passe à gauche, sur la
+   même ligne (sans hauteur en plus pour le tableau de bord, qui tient dans l'écran). */
+@media (min-width: 701px) and (max-width: 1180px) {
+  :root .routine-theme h1 {
+    text-align: left;
+    margin-left: 4px;
+  }
+}
+@media (max-width: 700px) {
+  .routine-theme .routine-nav {
+    position: static;
+    flex-wrap: wrap;
+    margin: 0 52px 16px 0;
+  }
+  .routine-theme .routine-nav .logout-btn {
+    height: 36px;
+    padding: 0 12px;
+    font-size: 12px;
+  }
+  .routine-theme .routine-tabs {
+    height: 36px;
+  }
+  .routine-theme .routine-tab {
+    padding: 0 11px;
+    font-size: 12px;
+  }
+}
