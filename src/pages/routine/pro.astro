@@ -1,8 +1,8 @@
 ---
 /* Espace Pro de /routine : le temps de travail chez Urbanloop, lu dans la feuille « Pointage
  * Urbanloop » (lib/pointage.ts). Aujourd'hui (arrivée, temps travaillé, heure de départ pour faire la
- * journée), la semaine, le solde des semaines terminées, les derniers jours, les départs oubliés et
- * les congés acquis. Page privée (middleware, et contrôle ici). */
+ * journée), la semaine (graphique par jour), les heures en plus, les départs oubliés, les congés
+ * acquis, et le journal complet semaine par semaine (horaires de chaque présence, pause, écart). Page privée (middleware, et contrôle ici). */
 export const prerender = false;
 
 import Base from '../../layouts/Base.astro';
@@ -34,6 +34,15 @@ const gapClass = (gap: number) => (gap > 0 ? 'plus' : gap < 0 ? 'minus' : '');
 const t = data?.today;
 const week = data?.week;
 const leave = data ? Math.floor(data.leaveAcquired * 10) / 10 : 0;
+const ot = data?.overtime;
+
+// Graphique de la semaine : échelle commune, au moins 10 h, ligne de l'attendu par jour
+const dayTarget = data?.weekDays.find((d) => d.day?.expected)?.day?.expected ?? 480;
+const scaleMax = Math.max(600, ...(data?.weekDays.map((d) => d.day?.worked ?? 0) ?? []));
+const h = (minutes: number) => `${(minutes / scaleMax) * 100}%`;
+const range = (p: { arrival: Date; departure: Date | null }) =>
+  `${hour.format(p.arrival)} → ${p.departure ? hour.format(p.departure) : 'en cours'}`;
+const shortDay = (label: string) => label.replace(/\/\d{4}$/, '');
 ---
 
 <Base lang="fr" title="Pro - Routine" description="Temps de travail." favicon="/favicon-routine.svg">
@@ -148,37 +157,87 @@ const leave = data ? Math.floor(data.leaveAcquired * 10) / 10 : 0;
                 <div class="bar" aria-hidden="true">
                   <i style={`width:${pct(week.worked, week.expected)}%`} />
                 </div>
-                <ul class="facts">
-                  <li>
-                    <span>Reste à faire</span>
-                    <b>{formatMinutes(Math.max(0, week.expected - week.worked))}</b>
-                  </li>
-                  <li>
-                    <span>Solde des semaines passées</span>
-                    <b class={gapClass(data.balance)}>{formatMinutes(data.balance, true)}</b>
-                  </li>
-                </ul>
               </>
             ) : (
               <p class="empty">Aucun pointage cette semaine.</p>
             )}
+
+            <figure class="chart" aria-label="Heures travaillées par jour cette semaine">
+              <div class="plot">
+                <span class="target" style={`bottom:${h(dayTarget)}`}>
+                  <em>{formatMinutes(dayTarget)}</em>
+                </span>
+                {data.weekDays.map((w) => (
+                  <div class:list={['col', { future: w.future, today: w.day?.isToday }]} tabindex={w.day ? 0 : undefined}>
+                    {w.day && w.day.worked > 0 && <i class="fill" style={`height:${h(w.day.worked)}`} />}
+                    {w.day && (
+                      <span class="tip" role="tooltip">
+                        <b>{w.day.label}</b>
+                        {w.day.periods.map((p) => <span>{range(p)}</span>)}
+                        <span>
+                          Travail {formatMinutes(w.day.worked)} · <span class={gapClass(w.day.gap)}>{formatMinutes(w.day.gap, true)}</span>
+                        </span>
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <div class="axis">
+                {data.weekDays.map((w) => (
+                  <span class:list={{ today: w.day?.isToday }}>
+                    {w.short}
+                    <b>{w.day && w.day.worked > 0 ? formatMinutes(w.day.worked).replace(' h ', 'h') : w.future ? '' : '—'}</b>
+                  </span>
+                ))}
+              </div>
+            </figure>
           </section>
 
           <section class="card">
             <header class="section-header">
-              <h2 class="section-title">Derniers jours</h2>
-              <span class="section-count">{data.days.length}</span>
+              <h2 class="section-title">Heures en plus</h2>
+              <span class="section-count">jours terminés</span>
             </header>
-            <ul class="rows">
-              {data.days.map((d) => (
-                <li class="row">
-                  <span class="row-label">{d.label}</span>
-                  <span class="row-value">{formatMinutes(d.worked)}</span>
-                  <span class:list={['row-gap', gapClass(d.gap)]}>{formatMinutes(d.gap, true)}</span>
-                </li>
-              ))}
-            </ul>
-            {data.days.length === 0 && <p class="empty">Aucun jour pointé pour l'instant.</p>}
+            {ot && (
+              <>
+                <div class="big">
+                  <b class={gapClass(ot.total)}>{formatMinutes(ot.total, true)}</b>
+                  <span> au total</span>
+                </div>
+                <ul class="facts">
+                  <li>
+                    <span>Cette semaine</span>
+                    <b class={gapClass(ot.week)}>{formatMinutes(ot.week, true)}</b>
+                  </li>
+                  <li>
+                    <span>Ce mois-ci</span>
+                    <b class={gapClass(ot.month)}>{formatMinutes(ot.month, true)}</b>
+                  </li>
+                  <li>
+                    <span>Semaines terminées</span>
+                    <b class={gapClass(data.balance)}>{formatMinutes(data.balance, true)}</b>
+                  </li>
+                  <li>
+                    <span>Moyenne par jour</span>
+                    <b>{ot.daysCounted ? formatMinutes(ot.average) : '—'}</b>
+                  </li>
+                  <li>
+                    <span>Jours au-delà de l'attendu</span>
+                    <b>{ot.daysOver} / {ot.daysCounted}</b>
+                  </li>
+                  {ot.longest && (
+                    <li>
+                      <span>Plus longue journée</span>
+                      <b>{formatMinutes(ot.longest.worked)} <small>({shortDay(ot.longest.label)})</small></b>
+                    </li>
+                  )}
+                </ul>
+                <p class="section-hint small">
+                  Écart à l'attendu de la feuille : les semaines terminées comptent aussi les jours non pointés ;
+                  aujourd'hui entre dans le total demain.
+                </p>
+              </>
+            )}
           </section>
 
           <section class="card">
@@ -210,6 +269,61 @@ const leave = data ? Math.floor(data.leaveAcquired * 10) / 10 : 0;
             </ul>
 
             <p class="section-hint small">Feuille lue à {hour.format(data.fetchedAt)} (mise en cache une minute).</p>
+          </section>
+
+          <section class="card journal">
+            <header class="section-header">
+              <h2 class="section-title">Journal</h2>
+              <span class="section-count">{data.journal.length} semaine{data.journal.length > 1 ? 's' : ''}</span>
+            </header>
+            {data.journal.length === 0 && <p class="empty">Aucun jour pointé pour l'instant.</p>}
+            {data.journal.map((w, i) => (
+              <details class="week" open={i === 0}>
+                <summary>
+                  <span class="week-name">
+                    Semaine du {w.start.slice(0, 5)}
+                    {w.current && <span class="badge">En cours</span>}
+                  </span>
+                  <span class="week-total">
+                    {formatMinutes(w.worked)} <small>/ {formatMinutes(w.expected)}</small>
+                  </span>
+                  <span class:list={['week-gap', gapClass(w.gap)]}>{w.current ? '' : formatMinutes(w.gap, true)}</span>
+                </summary>
+                {w.days.length ? (
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Jour</th>
+                        <th class="wide">Horaires</th>
+                        <th class="num opt">Présence</th>
+                        <th class="num opt">Pause</th>
+                        <th class="num">Travail</th>
+                        <th class="num">Écart</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {w.days.map((d) => (
+                        <tr class:list={{ today: d.isToday }}>
+                          <td class="day">
+                            {shortDay(d.label)}
+                            <span class="times inline">{d.periods.map((p) => <span>{range(p)}</span>)}</span>
+                          </td>
+                          <td class="times wide">
+                            {d.periods.length ? d.periods.map((p) => <span>{range(p)}</span>) : <span class="muted">—</span>}
+                          </td>
+                          <td class="num opt">{formatMinutes(d.periods.reduce((sum, p) => sum + p.presence, 0))}</td>
+                          <td class="num opt">{formatMinutes(d.periods.reduce((sum, p) => sum + p.pause, 0))}</td>
+                          <td class="num strong">{formatMinutes(d.worked)}</td>
+                          <td class:list={['num', gapClass(d.gap)]}>{d.isToday ? 'en cours' : formatMinutes(d.gap, true)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                ) : (
+                  <p class="empty">Aucun jour pointé.</p>
+                )}
+              </details>
+            ))}
           </section>
         </div>
       )
@@ -403,40 +517,246 @@ const leave = data ? Math.floor(data.leaveAcquired * 10) / 10 : 0;
     color: #ff8a8a !important;
   }
 
-  .rows {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    gap: 6px;
+  /* Graphique de la semaine : une barre par jour ouvré, ligne de l'attendu */
+  .chart {
+    margin: 18px 0 0;
   }
-  .row {
+  .plot {
+    position: relative;
+    margin-right: 40px;
+    height: 130px;
     display: grid;
-    grid-template-columns: 1fr auto auto;
-    align-items: center;
-    gap: 14px;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 10px;
+    align-items: end;
+    border-bottom: 1px solid var(--glass-soft-border);
+  }
+  .target {
+    position: absolute;
+    left: 0;
+    right: 0;
+    border-top: 1.5px dashed var(--cyan);
+    opacity: 0.8;
+    pointer-events: none;
+    z-index: 1;
+  }
+  .target em {
+    position: absolute;
+    right: -40px;
+    top: -9px;
+    width: 36px;
+    text-align: right;
+    font-style: normal;
+    font-size: 0.68em;
+    font-weight: 600;
+    color: var(--cyan);
+  }
+  .col {
+    position: relative;
+    height: 100%;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    border-radius: 6px 6px 0 0;
+    outline: none;
+  }
+  .col:hover,
+  .col:focus-visible {
     background: var(--glass-soft);
-    border: 1px solid var(--glass-soft-border);
+  }
+  .col.future {
+    background: repeating-linear-gradient(135deg, transparent 0 6px, var(--glass-soft) 6px 8px);
+  }
+  .fill {
+    display: block;
+    width: 62%;
+    max-width: 44px;
+    border-radius: 4px 4px 0 0;
+    background: var(--indigo);
+  }
+  .col.today .fill {
+    background: repeating-linear-gradient(135deg, var(--indigo) 0 6px, color-mix(in srgb, var(--indigo) 65%, transparent) 6px 9px);
+  }
+  .tip {
+    position: absolute;
+    top: 4px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 5;
+    display: none;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 150px;
+    padding: 8px 10px;
     border-radius: 10px;
-    padding: 8px 14px;
-    font-size: 0.86em;
+    background: var(--cream);
+    border: 1px solid var(--glass-border);
+    box-shadow: 0 6px 20px rgba(30, 41, 82, 0.2);
+    font-size: 0.74em;
+    line-height: 1.4;
+    white-space: nowrap;
+    color: var(--foreground);
   }
-  .row-label {
-    font-weight: 600;
+  .tip b {
     text-transform: capitalize;
-  }
-  .row-value {
-    font-variant-numeric: tabular-nums;
-    font-weight: 600;
     color: var(--raisin);
   }
-  .row-gap {
+  .col:first-of-type .tip {
+    left: 0;
+    transform: none;
+  }
+  .col:last-of-type .tip {
+    left: auto;
+    right: 0;
+    transform: none;
+  }
+  .col:hover .tip,
+  .col:focus-visible .tip {
+    display: flex;
+  }
+  .axis {
+    margin-right: 40px;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 10px;
+    margin-top: 6px;
+    text-align: center;
+    font-size: 0.72em;
+    opacity: 0.75;
+  }
+  .axis span {
+    display: grid;
+  }
+  .axis b {
+    font-weight: 600;
     font-variant-numeric: tabular-nums;
+  }
+  .axis .today {
+    opacity: 1;
+    font-weight: 700;
+  }
+
+  .facts small {
+    font-weight: 500;
+    opacity: 0.65;
+    text-transform: capitalize;
+  }
+
+  /* Journal : une semaine par bloc dépliable, un jour par ligne */
+  .journal {
+    grid-column: 1 / -1;
+  }
+  .week {
+    border: 1px solid var(--glass-soft-border);
+    background: var(--glass-soft);
+    border-radius: 12px;
+    margin-bottom: 10px;
+    overflow: hidden;
+  }
+  .week summary {
+    display: grid;
+    grid-template-columns: 1fr auto 6em;
+    gap: 14px;
+    align-items: center;
+    padding: 11px 16px;
+    cursor: pointer;
+    list-style: none;
     font-size: 0.9em;
-    min-width: 5.5em;
-    text-align: right;
+  }
+  .week summary::-webkit-details-marker {
+    display: none;
+  }
+  .week-name {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 700;
+    color: var(--raisin);
+  }
+  .week-name::before {
+    content: '›';
+    display: inline-block;
+    transition: transform 0.2s var(--ease-signature);
+  }
+  .week[open] .week-name::before {
+    transform: rotate(90deg);
+  }
+  .week-total {
+    font-variant-numeric: tabular-nums;
     font-weight: 600;
   }
+  .week-total small {
+    opacity: 0.6;
+    font-weight: 500;
+  }
+  .week-gap {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+  }
+  .badge {
+    font-size: 0.68em;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: #1e2952;
+    background: var(--sunglow);
+    border-radius: 9999px;
+    padding: 2px 8px;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.84em;
+  }
+  th {
+    text-align: left;
+    font-size: 0.78em;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    opacity: 0.6;
+    padding: 6px 16px;
+    border-top: 1px solid var(--glass-soft-border);
+  }
+  td {
+    padding: 8px 16px;
+    border-top: 1px dashed var(--glass-soft-border);
+    vertical-align: top;
+  }
+  .num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .strong {
+    font-weight: 700;
+    color: var(--raisin);
+  }
+  .day {
+    font-weight: 600;
+    text-transform: capitalize;
+    white-space: nowrap;
+  }
+  .times span {
+    display: block;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .times.inline {
+    display: none;
+    margin-top: 2px;
+    font-weight: 500;
+    opacity: 0.7;
+    text-transform: none;
+  }
+  .muted {
+    opacity: 0.5;
+  }
+  tr.today td {
+    background: color-mix(in srgb, var(--sunglow) 12%, transparent);
+  }
+
   .warn {
     margin-bottom: 14px;
     padding: 10px 14px;
@@ -474,7 +794,31 @@ const leave = data ? Math.floor(data.leaveAcquired * 10) / 10 : 0;
 
   @media (max-width: 860px) {
     .pro-grid {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @media (max-width: 600px) {
+    .opt,
+    .wide {
+      display: none;
+    }
+    .times.inline {
+      display: block;
+    }
+    .week-name {
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    th,
+    td {
+      padding-left: 10px;
+      padding-right: 10px;
+    }
+    .week summary {
+      grid-template-columns: 1fr auto;
+    }
+    .week-gap {
+      display: none;
     }
   }
   @media (max-width: 480px) {
@@ -483,10 +827,6 @@ const leave = data ? Math.floor(data.leaveAcquired * 10) / 10 : 0;
     }
     .big b {
       font-size: 1.9em;
-    }
-    .row {
-      gap: 10px;
-      padding: 8px 10px;
     }
   }
 </style>
